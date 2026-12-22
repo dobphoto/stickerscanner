@@ -1,6 +1,8 @@
 // Turns a rough cut of the photo plus the crop settings into the finished picture.
 const Render = (() => {
   const DPI = 600, PX_MM = DPI / 25.4; // size used when a coin gave us real measurements
+  const BORDER = .22; // white space on each side, as a share of the sticker's longest side
+  const MOST = 1600; // pixels per side at most, which keeps PNG files a sensible size with small print still readable
   const COIN = { penny: 19.05, quarter: 24.26 }; // US Mint diameters in mm
 
   // Pushes an outline outwards (or inwards, if negative) by d pixels.
@@ -43,23 +45,21 @@ const Render = (() => {
 
   function finished(img, it, { bar = true, max = 0 } = {}) {
     const r = it.rect, sized = it.pxPerMm > 0;
-    let z = sized ? PX_MM / it.pxPerMm : 1;
-    z = Math.min(z, 5000 / Math.max(r.w, r.h));
-    if (max) z = Math.min(z, max / Math.max(r.w, r.h));
-    const w = r.w * z, h = r.h * z, pxmm = sized ? it.pxPerMm * z : 0;
-    const pad = Math.round(sized ? 2 * pxmm : Math.max(w, h) * .06);
-    const showBar = sized && bar, bh = showBar ? Math.round(6 * pxmm) : 0, len = 10 * pxmm;
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(Math.max(w, showBar ? len : 0) + 2 * pad)); c.height = Math.max(1, Math.round(h + 2 * pad + bh));
+    // Always square, with the sticker in the middle and room under it for the scale bar.
+    const side = Math.max(r.w, r.h), full = side + 2 * Math.max(side * BORDER, sized ? 5.4 * it.pxPerMm : 0);
+    let z = Math.min(sized ? PX_MM / it.pxPerMm : 1, MOST / full);
+    if (max) z = Math.min(z, max / full);
+    const w = r.w * z, h = r.h * z, S = Math.max(1, Math.round(full * z)), pxmm = sized ? it.pxPerMm * z : 0;
+    const c = document.createElement('canvas'); c.width = c.height = S;
     const g = c.getContext('2d');
-    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-    g.save(); g.translate((c.width - w) / 2, pad); drawCrop(g, img, it, z); g.restore();
-    if (showBar) {
-      const x = (c.width - len) / 2, y = pad + h + 2 * pxmm, t = Math.max(1, .3 * pxmm);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, S, S);
+    g.save(); g.translate((S - w) / 2, (S - h) / 2); drawCrop(g, img, it, z); g.restore();
+    if (sized && bar) {
+      const len = 10 * pxmm, x = (S - len) / 2, y = S - 3.6 * pxmm, t = Math.max(1, .25 * pxmm);
       g.fillStyle = '#000'; g.fillRect(x, y, len, t);
-      g.fillRect(x, y - .6 * pxmm, t, 1.2 * pxmm + t); g.fillRect(x + len - t, y - .6 * pxmm, t, 1.2 * pxmm + t);
-      g.font = `600 ${2.4 * pxmm}px Helvetica, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'top';
-      g.fillText('10 mm', c.width / 2, y + 1.1 * pxmm);
+      g.fillRect(x, y - .5 * pxmm, t, pxmm + t); g.fillRect(x + len - t, y - .5 * pxmm, t, pxmm + t);
+      g.font = `600 ${1.9 * pxmm}px Helvetica, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'top';
+      g.fillText('10 mm', S / 2, y + .7 * pxmm);
     }
     c.dpi = sized ? pxmm * 25.4 : 0;
     return c;
@@ -68,21 +68,21 @@ const Render = (() => {
   const xml = s => String(s).replace(/[<>&"']/g, ch => `&#${ch.charCodeAt(0)};`);
   const toBlob = (c, type, q) => new Promise((ok, no) => c.toBlob(b => (b ? ok(b) : no(new Error('The phone could not make the picture.'))), type, q));
 
-  // Saves as JPEG with its true print size and its details written inside the file.
-  async function jpeg(canvas, { title, description, tags = [] }) {
-    const src = new Uint8Array(await (await toBlob(canvas, 'image/jpeg', .94)).arrayBuffer());
-    const dpi = Math.round(canvas.dpi || 72);
-    const jfif = [0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 1, dpi >> 8, dpi & 255, dpi >> 8, dpi & 255, 0, 0];
-    const packet = `http://ns.adobe.com/xap/1.0/\0<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">${xml(title)}</rdf:li></rdf:Alt></dc:title><dc:description><rdf:Alt><rdf:li xml:lang="x-default">${xml(description)}</rdf:li></rdf:Alt></dc:description><dc:subject><rdf:Bag>${tags.map(t => `<rdf:li>${xml(t)}</rdf:li>`).join('')}</rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
-    const body = new TextEncoder().encode(packet), len = body.length + 2;
-    let at = 2; // skip the start marker, and the browser's own size header if there is one
-    if (src[2] === 0xff && src[3] === 0xe0) at = 4 + (src[4] << 8 | src[5]);
-    const parts = [Uint8Array.of(0xff, 0xd8), Uint8Array.from(jfif)];
-    if (len < 65535) parts.push(Uint8Array.of(0xff, 0xe1, len >> 8, len & 255), body);
-    parts.push(src.subarray(at));
-    return new Blob(parts, { type: 'image/jpeg' });
+  // Saves as PNG with its true print size and its details written inside the file.
+  async function png(canvas, { title, description, tags = [] }) {
+    const src = new Uint8Array(await (await toBlob(canvas, 'image/png')).arrayBuffer()), text = s => new TextEncoder().encode(s), be = n => [n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255];
+    const packet = `<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">${xml(title)}</rdf:li></rdf:Alt></dc:title><dc:description><rdf:Alt><rdf:li xml:lang="x-default">${xml(description)}</rdf:li></rdf:Alt></dc:description><dc:subject><rdf:Bag>${tags.map(t => `<rdf:li>${xml(t)}</rdf:li>`).join('')}</rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
+    // A PNG is a list of pieces, each with its length, name, contents and checksum.
+    const piece = (name, data) => { const body = new Uint8Array(4 + data.length); body.set(text(name)); body.set(data, 4); return [Uint8Array.from(be(data.length)), body, Uint8Array.from(be(Zip.crc(body)))]; };
+    const perMetre = be(Math.round((canvas.dpi || 72) / .0254)), parts = [src.subarray(0, 33), ...piece('pHYs', [...perMetre, ...perMetre, 1]), ...piece('iTXt', text(`XML:com.adobe.xmp\0\0\0\0\0${packet}`))];
+    for (let at = 33; at < src.length;) { // the rest as the browser made it, less any size of its own
+      const end = at + 12 + (src[at] << 24 | src[at + 1] << 16 | src[at + 2] << 8 | src[at + 3]);
+      if (String.fromCharCode(...src.subarray(at + 4, at + 8)) !== 'pHYs') parts.push(src.subarray(at, end));
+      at = end;
+    }
+    return new Blob(parts, { type: 'image/png' });
   }
 
-  return { COIN, offset, outline, tracePoly, drawCrop, finished, jpeg, toBlob };
+  return { COIN, offset, outline, tracePoly, drawCrop, finished, png, toBlob };
 })();
 if (typeof window !== 'undefined') window.Render = Render;

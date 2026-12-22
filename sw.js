@@ -1,5 +1,5 @@
 // Keeps a copy of the app so it opens without internet. Always prefers the newest version when online.
-const CACHE = 'stickers-v4';
+const CACHE = 'stickers-v5';
 const FILES = ['./', 'style.css', 'fonts/titan-one.woff2', 'manifest.webmanifest', 'icons/icon-192.png', ...['config', 'render', 'detect', 'outline', 'worker', 'plu', 'read', 'zip', 'store', 'drive', 'app'].map(f => `js/${f}.js`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
