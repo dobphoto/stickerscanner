@@ -46,11 +46,11 @@
 <main id="check" class="screen" hidden>
   <header><button class="back" data-go="home">Cancel</button><h2 id="checkTitle"></h2></header>
   <p id="checkHint"></p>
-  <div class="stage"><canvas id="photo"></canvas><p id="busy" role="status" hidden><span id="busyText"></span><progress id="busyBar" max="1"></progress></p></div>
+  <div class="stage"><canvas id="photo"></canvas><p id="busy" class="busy" role="status" hidden><span id="busyText"></span><progress id="busyBar" max="1"></progress></p></div>
   <div class="row tools">
     <button id="tBox" class="btn quiet" aria-pressed="false">Box a sticker</button>
     <button id="tPen" class="btn quiet" aria-pressed="false">Draw around one</button>
-    <button id="tCoin" class="btn quiet" aria-pressed="false" hidden>Mark the coin</button>
+    <button id="tCoin" class="btn quiet" aria-pressed="false">Add a coin</button>
     <button id="more" class="btn quiet">Look harder</button>
   </div>
   <footer><button id="accept" class="btn main">Review</button></footer>
@@ -58,13 +58,18 @@
 
 <main id="review" class="screen" hidden>
   <header><button class="back" data-go="home">Later</button><h2 id="revTitle"></h2><button id="bin" class="back">Discard</button></header>
-  <div class="stage"><canvas id="crop"></canvas></div>
+  <div class="stage"><canvas id="crop"></canvas><p id="cropBusy" class="busy" role="status" hidden>Finding the sticker’s edge…</p></div>
   <p id="size"></p>
+  <div class="row tools" id="zoom" hidden>
+    <button id="zOut" class="btn quiet">Zoom out</button>
+    <button id="zIn" class="btn quiet">Zoom in</button>
+  </div>
   <div class="row tools">
     <button id="left" class="btn quiet" aria-label="Turn left a quarter">Turn left</button>
     <button id="right" class="btn quiet" aria-label="Turn right a quarter">Turn right</button>
     <button id="redraw" class="btn quiet" aria-pressed="false">Redraw outline</button>
   </div>
+  <button id="myLine" class="link" hidden>Not right? Cut along the line I drew instead</button>
   <details id="fine"><summary>Fine-tune the cut-out</summary>
   <label class="slide">Straighten <output id="tiltOut"></output><input id="tilt" type="range" min="-45" max="45" step="0.5"></label>
   <fieldset class="seg" id="shapes"><legend>Cut out along</legend>
@@ -107,6 +112,14 @@
 </main>
 
 <dialog id="look"><img id="lookImg" alt="Finished sticker picture"><p id="lookText"></p><button class="btn main" id="lookClose">Close</button></dialog>
+
+<dialog id="coin"><h2 tabindex="-1" autofocus>Is this the coin?</h2><p id="coinNote"></p><canvas id="coinView"></canvas>
+  <label class="slide">Ring size<input id="coinSize" type="range" min="-12" max="12" step="0.25"></label>
+  <fieldset class="seg"><legend>Which coin is it?</legend>
+    <label><input type="radio" name="coinIs" value="penny"><span>Penny</span></label>
+    <label><input type="radio" name="coinIs" value="quarter"><span>Quarter</span></label>
+  </fieldset>
+  <button class="btn main" id="coinYes">Yes, use this size</button><button class="btn quiet" id="coinCircle">Circle the coin myself</button><button class="btn quiet" id="coinNo">Carry on without sizes</button></dialog>
 
 <dialog id="phone"><h2>Save to this phone</h2><p>Tap Save, or press and hold a picture and choose Save to Photos.</p><ul id="phoneList"></ul><div><p id="phoneNote" role="status"></p><button class="btn main" id="phoneAll"></button><button class="btn quiet" id="phoneClose">Close</button></div></dialog>
 
