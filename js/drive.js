@@ -44,6 +44,10 @@ const Drive = (() => {
       await new Promise(ok => setTimeout(ok, 1000 * 2 ** tries + Math.random() * 500)); return call(url, opt, tries + 1);
     }
     if (why === 'storageQuotaExceeded') throw new Error('This Google Drive is full.');
+    // Google's own wording for this is long and technical, and trying other stickers can't help.
+    if (why === 'accessNotConfigured' || body.error?.details?.some(d => d.reason === 'SERVICE_DISABLED')) {
+      const off = new Error(`${url.startsWith(SHEETS) ? 'Google Sheets' : 'Google Drive'} isn’t turned on for this app yet.`); off.setup = true; throw off;
+    }
     const e = new Error(body.error?.message || `Google returned an error (${r.status}).`); e.status = r.status; throw e;
   }
   const post = (url, data, method = 'POST') => call(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });

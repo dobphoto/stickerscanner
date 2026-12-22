@@ -511,7 +511,7 @@
       } catch (e) {
         if (e instanceof Drive.SignIn) { it.note = ''; working = false; drawSave(); return toast('Google needs you to sign in again. Tap Save to continue.'); }
         failed++; it.bad = true; it.note = (it.status === 'sent' ? 'Picture saved, but not in the index yet. ' : 'Not saved. ') + e.message;
-        if (failed > 1) break;
+        if (e.setup || failed > 1) break;
       }
     }
     working = false; drawSave(); toast(failed ? 'Some stickers weren’t saved. Tap Save to try again.' : 'Saved to Google Drive.');
