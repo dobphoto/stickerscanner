@@ -1,0 +1,572 @@
+{
+  const $ = id => document.getElementById(id), TAU = Math.PI * 2, deg = Math.PI / 180;
+  const FRUIT = ['Apple', 'Apricot', 'Avocado', 'Banana', 'Cantaloupe', 'Cherry', 'Clementine', 'Dragon fruit', 'Fig', 'Grapefruit', 'Guava', 'Honeydew', 'Kiwi', 'Lemon', 'Lime', 'Mandarin', 'Mango', 'Nectarine', 'Orange', 'Papaya', 'Passion fruit', 'Peach', 'Pear', 'Persimmon', 'Pineapple', 'Plantain', 'Plum', 'Pomegranate', 'Pomelo', 'Tangerine', 'Watermelon'];
+  const LANDS = ['Argentina', 'Australia', 'Belize', 'Brazil', 'Canada', 'Chile', 'China', 'Colombia', 'Costa Rica', 'Dominican Republic', 'Ecuador', 'France', 'Guatemala', 'Honduras', 'Israel', 'Italy', 'Jamaica', 'Japan', 'Mexico', 'Morocco', 'New Zealand', 'Nicaragua', 'Panama', 'Peru', 'Philippines', 'South Africa', 'South Korea', 'Spain', 'Thailand', 'Turkey', 'USA', 'Vietnam'];
+  const mem = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } } };
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const uid = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  let queue = [];           // everything on the phone that isn't in Drive yet
+  let shot = null;          // the photo being checked: { cv, items, coin, sens }
+  let cur = null, img = null, view = null; // the sticker being reviewed
+  let filed = [], working = false;
+
+  let toastT;
+  function toast(t, ms = 5000) { $('toast').textContent = t; clearTimeout(toastT); toastT = setTimeout(() => $('toast').textContent = '', ms); }
+
+  function go(name) {
+    for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== name;
+    document.body.dataset.at = name; scrollTo(0, 0);
+    if (name === 'home') { shot = null; filed = []; drawHome(); }
+    if (name === 'save') drawSave();
+  }
+  document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', async () => {
+    if (working) return toast('Still saving. One moment.');
+    if (cur) await keepDraft();
+    go(b.dataset.go);
+  }));
+
+  const todo = () => queue.filter(q => q.status === 'todo'), ready = () => queue.filter(q => q.status !== 'todo');
+
+  function drawHome() {
+    const a = todo().length, b = ready().length;
+    $('waiting').hidden = !(a + b);
+    $('waitText').textContent = [a && many(a, 'sticker') + ' to review', b && many(b, 'sticker') + ' ready to save'].filter(Boolean).join(', ') + '.';
+    $('goReview').hidden = !a; $('goSave').hidden = !b;
+    const d = $('driveLine'); d.textContent = '';
+    if (Drive.folderLink) { const l = document.createElement('a'); l.href = Drive.folderLink; l.target = '_blank'; l.rel = 'noopener'; l.textContent = 'Open the collection in Google Drive'; d.append(l); }
+  }
+  $('goReview').onclick = () => review(todo()[0]);
+  $('goSave').onclick = () => go('save');
+
+  // ---------- 1. The photo ----------
+  const coinKind = () => document.querySelector('[name=coin]:checked').value;
+  document.querySelectorAll('[name=coin]').forEach(r => { r.checked = r.value === mem.get('coin', ''); r.onchange = () => mem.set('coin', r.value); });
+  for (const id of ['cam', 'lib']) $(id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openPhoto(f); };
+
+  const loadImg = src => new Promise((ok, no) => {
+    const i = new Image(), u = typeof src === 'string' ? src : URL.createObjectURL(src);
+    i.onload = () => { ok(i); setTimeout(() => URL.revokeObjectURL(u), 60e3); }; i.onerror = () => { URL.revokeObjectURL(u); no(new Error('That file could not be opened as a photo.')); }; i.src = u;
+  });
+  const paint = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+
+  async function openPhoto(blob) {
+    try {
+      const i = await loadImg(blob);
+      // iPhones refuse canvases much above 16 million pixels.
+      const k = Math.min(1, Math.sqrt(16e6 / (i.naturalWidth * i.naturalHeight)));
+      const cv = document.createElement('canvas'); cv.width = i.naturalWidth * k; cv.height = i.naturalHeight * k;
+      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(i, 0, 0, cv.width, cv.height);
+      shot = { cv, items: [], coin: null, dense: 0, all: [], mode: '', kind: coinKind() };
+      setMode(''); go('check'); await scan();
+    } catch (e) { toast(e.message); }
+  }
+
+  const busy = (text, part) => { $('busy').hidden = !text; $('busyText').textContent = text || ''; $('busyBar').hidden = part == null; if (part != null) $('busyBar').value = part; };
+  const prepare = () => Outline.load(p => { if (shot && !shot.view) busy('Getting the sticker finder ready. This only happens once.', p); });
+
+  // One job at a time for the model; later taps wait their turn.
+  let line = Promise.resolve();
+  const inTurn = fn => (line = line.then(fn, fn));
+
+  async function scan() {
+    const s = shot; s.scanning = true; $('more').disabled = true; busy('Looking for stickers…', 0); drawPhoto(); await paint();
+    try {
+      await inTurn(async () => {
+        await prepare(); if (shot !== s) return;
+        busy('Looking for stickers…', 0);
+        s.view ||= await Outline.look(s.cv, 'photo'); if (shot !== s) return;
+        let last = 0;
+        const f = await Outline.find(s.view, { dense: s.dense, known: s.all, stop: () => shot !== s, onStep: (p, keep) => {
+          busy(`Looking for stickers… ${keep.filter(k => !k.edge).length} so far`, p);
+          if (keep.length !== last) { last = keep.length; take(s, keep); drawPhoto(); }
+        } });
+        if (f) { s.all = f.all; take(s, f.keep); }
+      });
+    } catch (e) {
+      console.error(e); if (shot !== s) return;
+      toast('The sticker finder didn’t load, so I used a simpler one. Check the outlines, or try again with a better connection.', 8000);
+      s.items = Detect.run(s.cv).map(o => ({ ...o, on: !o.cut })).concat(s.items.filter(o => o.hand)); findCoin(s);
+    }
+    if (shot !== s) return;
+    s.scanning = false; busy(''); $('tCoin').hidden = !s.kind; $('more').disabled = s.dense >= 2 || !s.view; drawPhoto();
+  }
+
+  // Turns the model's shapes into stickers, keeping whatever the person has already changed.
+  function take(s, keep) {
+    const hand = s.items.filter(o => o.hand), off = s.items.filter(o => !o.on && !o.cut && !o.hand);
+    s.items = keep.map(q => q.item ||= Outline.item(s.view, q)).filter(Boolean).filter(o => !hand.some(h => near(h, o)))
+      .map(o => ({ ...o, on: !o.cut && !off.some(p => near(p, o)) })).concat(hand);
+    inOrder(s);
+    findCoin(s);
+  }
+  // Reading order: top to bottom in rows, then left to right.
+  function inOrder(s) {
+    const hs = s.items.map(o => o.rect.h).sort((a, b) => a - b), row = (hs[hs.length >> 1] || 1) * .8;
+    s.items.sort((a, b) => a.rect.cy - b.rect.cy); let y = -1e9, r = 0;
+    for (const o of s.items) { if (o.rect.cy - y > row) { r++; y = o.rect.cy; } o.row = r; }
+    s.items.sort((a, b) => a.row - b.row || a.rect.cx - b.rect.cx);
+  }
+  const near = (a, b) => Math.hypot(a.rect.cx - b.rect.cx, a.rect.cy - b.rect.cy) < .35 * Math.min(a.rect.w, a.rect.h, b.rect.w, b.rect.h);
+
+  function findCoin(s) {
+    if (s.kind && !s.coin?.hand) {
+      if (!s.small) { const k = Math.min(1, 400 / Math.max(s.cv.width, s.cv.height)), c = document.createElement('canvas'); c.width = s.cv.width * k; c.height = s.cv.height * k; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(s.cv, 0, 0, c.width, c.height); s.small = { g, k }; }
+      for (const o of s.items) if (!o.lab && o.round) { const { g, k } = s.small, r = Math.max(2, o.diameter * k * .3 | 0); o.lab = Detect.meanLab(g.getImageData(o.rect.cx * k - r | 0, o.rect.cy * k - r | 0, 2 * r, 2 * r).data); }
+      const c = Detect.findCoin(s.items, s.kind); s.coin = c < 0 ? null : coinFrom(s, s.items[c]);
+    }
+    if (s.coin) s.items = s.items.filter(o => !inCoin(s, o));
+  }
+  const inCoin = (s, o) => Math.hypot(o.rect.cx - s.coin.cx, o.rect.cy - s.coin.cy) < s.coin.d * .4;
+  const coinFrom = (s, o) => ({ cx: o.rect.cx, cy: o.rect.cy, d: Detect.measureCoin(s.cv, o.rect.cx, o.rect.cy, o.diameter), tilt: o.roundness || 1 });
+
+  function drawPhoto(drag) {
+    const { cv, items, coin } = shot, c = $('photo'), W = c.parentElement.clientWidth, dpr = Math.min(3, devicePixelRatio || 1), z = W * dpr / cv.width;
+    c.width = W * dpr; c.height = Math.round(cv.height * z);
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(cv, 0, 0, c.width, c.height);
+    const line = 3 * dpr; let n = 0;
+    for (const o of items) {
+      const p = (o.poly || corners(o.rect)).map(q => [q[0] * z, q[1] * z]);
+      g.lineWidth = line; g.setLineDash(o.on ? [] : [line * 2, line * 2]); g.strokeStyle = o.cut ? '#d8301f' : o.on ? '#14693a' : '#555';
+      Render.tracePoly(g, p); if (!o.on) { g.fillStyle = '#ffffff99'; g.fill(); } g.stroke(); g.setLineDash([]);
+      const x = Math.min(c.width - 14 * dpr, Math.max(14 * dpr, o.rect.cx * z)), y = Math.max(14 * dpr, Math.min(...p.map(q => q[1])) - 12 * dpr);
+      const t = o.cut ? 'cut off' : o.on ? String(++n) : 'skip';
+      g.font = `700 ${14 * dpr}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      const tw = Math.max(24 * dpr, g.measureText(t).width + 14 * dpr), tx = Math.min(c.width - tw / 2, Math.max(tw / 2, x));
+      g.fillStyle = g.strokeStyle; g.beginPath(); g.roundRect(tx - tw / 2, y - 12 * dpr, tw, 24 * dpr, 12 * dpr); g.fill(); g.fillStyle = '#fff'; g.fillText(t, tx, y);
+    }
+    if (coin) { g.lineWidth = line; g.strokeStyle = '#1550c4'; g.beginPath(); g.arc(coin.cx * z, coin.cy * z, coin.d * z / 2, 0, TAU); g.stroke(); }
+    if (drag) {
+      g.lineWidth = line; g.strokeStyle = '#1550c4'; g.setLineDash([line * 2, line]); g.beginPath();
+      const w = drag.x1 - drag.x0, h = drag.y1 - drag.y0;
+      if (drag.path) Render.tracePoly(g, drag.path.map(q => [q[0] * z, q[1] * z])); else if (shot.mode === 'coin') g.arc(drag.x0 * z, drag.y0 * z, Math.hypot(w, h) * z, 0, TAU); else g.rect(drag.x0 * z, drag.y0 * z, w * z, h * z);
+      g.stroke(); g.setLineDash([]);
+    }
+    const cut = items.filter(o => o.cut).length;
+    $('checkTitle').textContent = n ? many(n, 'sticker') : shot.scanning ? 'Looking' : 'No stickers yet';
+    $('accept').textContent = shot.scanning ? 'Still looking…' : n ? `Review ${many(n, 'sticker')}` : 'Nothing to review'; $('accept').disabled = !n || shot.scanning;
+    $('checkHint').textContent = shot.mode === 'box' ? 'Drag a box around one whole sticker. I’ll find its edges.'
+      : shot.mode === 'pen' ? 'Trace around the sticker with your finger.'
+      : shot.mode === 'coin' ? 'Drag from the middle of the coin out to its rim.'
+        : shot.scanning ? 'This takes a few seconds.' : !items.length ? 'Tap a sticker in the photo, or draw a box around it.'
+          : [cut && `${cut === 1 ? 'One is' : cut + ' are'} cut off by the edge of the photo and will be left out.`,
+            !shot.kind ? '' : (coin ? (coin.tilt > 1.06 ? 'The coin looks oval, so the phone was tilted. Sizes will be rough.' : 'Check that the blue ring fits the coin.') : 'I couldn’t find the coin. Tap Mark the coin, or carry on without sizes.'),
+            'Tap one to skip it. Tap a missed one to add it. If an outline is wrong, box or draw around that sticker.'].filter(Boolean).join(' ');
+  }
+  const corners = r => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => { const u = i * r.w / 2, v = j * r.h / 2, c = Math.cos(r.angle), s = Math.sin(r.angle); return [r.cx + u * c - v * s, r.cy + u * s + v * c]; });
+
+  function setMode(m) {
+    shot.mode = m; $('photo').classList.toggle('grab', !!m);
+    for (const [id, v] of TOOLS) $(id).setAttribute('aria-pressed', m === v);
+  }
+  const TOOLS = [['tBox', 'box'], ['tPen', 'pen'], ['tCoin', 'coin']];
+  for (const [id, v] of TOOLS) $(id).onclick = () => { setMode(shot.mode === v ? '' : v); drawPhoto(); };
+  $('more').onclick = () => { shot.dense++; scan(); };
+
+  {
+    const c = $('photo'); let d = null;
+    const at = e => { const b = c.getBoundingClientRect(), k = shot.cv.width / b.width; return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
+    c.addEventListener('pointerdown', e => { if (!shot?.mode) return; const [x, y] = at(e); d = { x0: x, y0: y, x1: x, y1: y, path: shot.mode === 'pen' ? [[x, y]] : null }; c.setPointerCapture(e.pointerId); });
+    c.addEventListener('pointermove', e => { if (d) { [d.x1, d.y1] = at(e); d.path?.push([d.x1, d.y1]); drawPhoto(d); } });
+    c.addEventListener('pointercancel', () => { d = null; if (shot) drawPhoto(); });
+    c.addEventListener('pointerup', () => {
+      if (!d) return; const q = d; d = null;
+      const w = Math.abs(q.x1 - q.x0), h = Math.abs(q.y1 - q.y0);
+      if (q.path) { const o = drawn(q.path, shot.cv.width * .02); if (o) put(shot, o); }
+      else if (Math.max(w, h) > shot.cv.width * .015) {
+        if (shot.mode === 'coin') {
+          const D = 2 * Math.hypot(w, h);
+          shot.coin = { cx: q.x0, cy: q.y0, d: Detect.measureCoin(shot.cv, q.x0, q.y0, D), tilt: 1, hand: true };
+          shot.items = shot.items.filter(o => !inCoin(shot, o));
+        } else if (Math.min(w, h) > 10) addByHand(Math.min(q.x0, q.x1), Math.min(q.y0, q.y1), w, h);
+      }
+      shot.dragged = Date.now(); setMode(''); drawPhoto();
+    });
+    c.addEventListener('click', e => {
+      if (!shot || shot.mode) return;
+      if (Date.now() - (shot.dragged || 0) < 400) return;
+      const [x, y] = at(e), pad = shot.cv.width * .015;
+      const hit = shot.items.find(o => within(o.poly || corners(o.rect), x, y)) || shot.items.find(o => Math.hypot(x - o.rect.cx, y - o.rect.cy) < pad * 1.5);
+      if (!hit) return tapAdd(x, y);
+      if (hit.cut) return toast('This one is cut off. Move it fully into the photo and take another.');
+      hit.on = !hit.on; drawPhoto();
+    });
+  }
+
+  const within = (p, x, y) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
+
+  // Adds a sticker the person pointed out, replacing any outlines it covers.
+  function put(s, o) {
+    const P = o.poly || corners(o.rect), A = Detect.polyArea(P);
+    s.items = s.items.filter(p => !within(P, p.rect.cx, p.rect.cy) && !(within(p.poly || corners(p.rect), o.rect.cx, o.rect.cy) && Detect.polyArea(p.poly || corners(p.rect)) < 4 * A));
+    s.items.push({ ...o, on: true, cut: false, hand: true });
+    inOrder(s);
+  }
+  async function withModel(text, fn) {
+    const s = shot; if (!s.view) return null; busy(text);
+    try { return await inTurn(() => (shot === s ? fn(s) : null)); } catch (e) { console.error(e); return null; } finally { if (shot === s && !s.scanning) busy(''); }
+  }
+  async function tapAdd(x, y) {
+    const s = shot, q = await withModel('Finding its edges…', s => Outline.atPoint(s.view, x, y)); if (shot !== s) return;
+    const o = q && Outline.item(s.view, q); if (!o) return toast('I couldn’t find an edge there. Try drawing a box around the sticker.');
+    if (o.cut) return toast('That one runs off the edge of the photo. Move it fully in and take another.');
+    put(s, o); drawPhoto();
+  }
+  async function addByHand(x, y, w, h) {
+    x = Math.max(0, x); y = Math.max(0, y); w = Math.min(w, shot.cv.width - x); h = Math.min(h, shot.cv.height - y);
+    const s = shot, q = await withModel('Finding its edges…', s => Outline.inBox(s.view, x, y, x + w, y + h)); if (shot !== s) return;
+    const o = q && Outline.item(s.view, q), ok = o && o.rect.w * o.rect.h > w * h * .3;
+    if (!ok) toast('I couldn’t find its edges, so I kept your box. You can draw around it instead.');
+    put(s, ok ? o : { poly: null, rect: { cx: x + w / 2, cy: y + h / 2, w, h, angle: 0 } }); drawPhoto();
+  }
+  // A finger-drawn loop, evened out.
+  function drawn(path, min) {
+    const pts = []; for (const p of path) { const q = pts[pts.length - 1]; if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > min * .1) pts.push(p); }
+    const n = pts.length; if (n < 8) return null;
+    const even = []; for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n], k = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / (min * .15))); for (let j = 0; j < k; j++) even.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]); }
+    const poly = Detect.smooth(even, 4), H = Detect.hull(poly); if (H.length < 3 || Detect.polyArea(poly) < min * min) return null;
+    return { poly, rect: Detect.rectAt(poly, Detect.quarter(Detect.minRect(H).angle)) };
+  }
+
+  $('accept').onclick = async () => {
+    const s = shot, pick = s.items.filter(o => o.on && !o.cut); $('accept').disabled = true;
+    const px = s.coin && s.kind ? s.coin.d / Render.COIN[s.kind] : 0, base = Date.now();
+    try {
+      for (const [n, o] of pick.entries()) {
+        // Keep a generous margin around each sticker so the crop can still be widened later.
+        const R = Math.hypot(o.rect.w, o.rect.h) * .5 + Math.max(o.rect.w, o.rect.h) * .25;
+        const x = Math.max(0, Math.floor(o.rect.cx - R)), y = Math.max(0, Math.floor(o.rect.cy - R));
+        const w = Math.min(s.cv.width - x, Math.ceil(2 * R)), h = Math.min(s.cv.height - y, Math.ceil(2 * R));
+        const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(s.cv, -x, -y);
+        const it = {
+          id: uid(), order: base + n / 1000, status: 'todo', photo: await Render.toBlob(c, 'image/jpeg', .97), pxPerMm: px,
+          poly: o.poly && o.poly.map(p => [p[0] - x, p[1] - y]), rect: { ...o.rect, cx: o.rect.cx - x, cy: o.rect.cy - y },
+          shape: o.poly ? 'found' : 'box', edge: 0, manual: !o.poly, scanned: today(), meta: {}, sharp: !o.poly || !!o.hand && !o.q, oval: !!o.oval,
+        };
+        it.turn = it.rect.angle; it.start = { rect: { ...it.rect }, shape: it.shape, manual: it.manual };
+        await Store.put(it); queue.push(it);
+      }
+      if (s.view) Outline.forget('photo');
+      if (Store.temporary) toast('This browser won’t let the app store its queue, so finish before closing the page.');
+      review(todo()[0]);
+    } catch (e) { toast(e.message || 'Could not keep these stickers.'); $('accept').disabled = false; }
+  };
+
+  // ---------- 2. One sticker at a time ----------
+  const F = $('meta').elements, FIELDS = ['brand', 'fruit', 'variety', 'plu', 'country', 'date', 'place', 'tags', 'notes'];
+  const listOf = (id, vals) => $(id).replaceChildren(...[...new Set(vals)].map(v => { const o = document.createElement('option'); o.value = v; return o; }));
+
+  async function review(it) {
+    if (!it) return go(ready().length ? 'save' : 'home');
+    try { img = await loadImg(it.photo); } catch (e) { return toast(e.message); }
+    cur = it; go('review');
+    const past = mem.get('past', {});
+    listOf('dBrand', past.brand || []); listOf('dFruit', [...(past.fruit || []), ...FRUIT, ...PLU.produce]); listOf('dCountry', [...(past.country || []), ...LANDS]); listOf('dPlace', past.place || []);
+    const m = it.meta.date ? it.meta : { ...it.meta, date: mem.get('lastDate', {}).on === today() ? mem.get('lastDate', {}).v : today(), place: mem.get('lastPlace', '') };
+    for (const f of FIELDS) F[f].value = m[f] || ''; F.organic.checked = !!m.organic;
+    const left = todo().length;
+    $('revTitle').textContent = it.status === 'todo' ? (left > 1 ? `${left} to review` : 'Last one') : 'Edit sticker';
+    $('keep').textContent = it.status === 'todo' && left > 1 ? 'Keep and go on' : 'Keep';
+    $('shFound').hidden = !it.poly; setPen(false); syncTools(); fitView(); touched.clear(); auto = { fruit: F.fruit.value, variety: F.variety.value }; lastBox = 'brand'; showWords(it); name(); if (!it.checked && !it.failed) reading('Reading the sticker…'); toil();
+  }
+
+  // Works through the queue in the background, current sticker first: a finer outline, then the print on it.
+  let toiling = false;
+  async function toil() {
+    if (toiling) return; toiling = true;
+    try {
+      await prepare();
+      for (let it; (it = [cur, ...todo(), ...(working ? [] : ready().filter(q => q.status === 'ready'))].find(q => q && !q.checked && !q.failed));) {
+        if (cur === it) reading('Reading the sticker…');
+        try {
+          const pic = cur === it ? img : await loadImg(it.photo);
+          await inTurn(() => sharpen(it, pic));
+          const r = await inTurn(() => Reader.read(pic, it, { codes: mem.get('codes', {}), brands: mem.get('past', {}).brand || [] }));
+          it.checked = true; it.words = r.words; fill(it, r); standUp(it, r.angle);
+          if (cur === it) showWords(it);
+          if (!cur && document.body.dataset.at === 'save' && !working) drawSave();
+          if (queue.includes(it)) await Store.put(cur === it ? { ...it, meta: { ...it.meta, ...readMeta() } } : it);
+        } catch (e) { console.error(e); it.failed = true; if (cur === it) reading('I couldn’t read this one. Please type the details.'); }
+      }
+    } catch (e) { console.error(e); if (cur) reading('The reader didn’t load, so please type the details.'); }
+    toiling = false;
+  }
+  const reading = t => { $('reading').hidden = !t; $('reading').textContent = t || ''; };
+
+  // Looks again at one sticker close up, for a finer outline than the whole-sheet photo gave.
+  async function sharpen(it, pic) {
+    if (it.sharp || !it.poly) return;
+    const v = await Outline.look({ width: pic.naturalWidth, height: pic.naturalHeight, pic }, it.id), xs = it.poly.map(p => p[0]), ys = it.poly.map(p => p[1]);
+    const q = await Outline.inBox(v, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)); Outline.forget(it.id);
+    const o = q && Outline.item(v, q); it.sharp = true;
+    if (!o || it.redrawn || Outline.agree(o.poly, it.poly) < .85) return;
+    it.poly = o.poly; it.start.rect = Detect.rectAt(o.poly, it.start.rect.angle);
+    if (!it.manual) { it.rect = Detect.rectAt(Render.offset(it.poly, it.edge), it.rect.angle); if (cur === it && !pen) { syncTools(); fitView(); } } else if (cur === it && !pen) drawCrop();
+  }
+
+  // Puts what was read into boxes the person hasn't filled in.
+  function fill(it, r) {
+    const m = { brand: r.brand, fruit: r.fruit, variety: r.variety, plu: r.plu, country: r.country };
+    for (const [k, v] of Object.entries(m)) { if (!v) continue; if (cur === it) { if (!F[k].value && !touched.has(k)) F[k].value = v; } else it.meta[k] ||= v; }
+    if (r.organic) { if (cur === it) { if (!touched.has('organic')) F.organic.checked = true; } else if (it.meta.plu === r.plu || !it.meta.plu) it.meta.organic = true; }
+    if (cur === it) name();
+  }
+  // Turns the sticker so its print reads the right way up, unless it has already been adjusted.
+  function standUp(it, angle) {
+    if (angle == null || it.adjusted || it.manual) return;
+    const q = Math.PI / 2, by = it.oval ? angle : Math.round(angle / q) * q; if (Math.abs(by) < 2 * deg) return;
+    const a = it.rect.angle + by; it.rect = Detect.rectAt(it.poly || corners(it.rect), a); it.turn = a; it.start.rect = { ...it.rect };
+    if (cur === it && !pen) { syncTools(); fitView(); }
+  }
+  let lastBox = 'brand'; const touched = new Set();
+  function showWords(it) {
+    const ws = (it.words || []).slice(0, 12); $('chips').hidden = !ws.length;
+    reading(ws.length ? 'I read this on the sticker. Please check it. Tap a word to put it in a box.' : it.checked ? 'I couldn’t read any print on this one.' : '');
+    $('chips').replaceChildren(...ws.map(w => { const b = document.createElement('button'); b.type = 'button'; b.textContent = w; b.onclick = () => { F[lastBox].value = w; touched.add(lastBox); if (lastBox === 'plu') number(); name(); toast(`Put in ${F[lastBox].closest('label').firstChild.textContent}. Tap another box first to put words there.`, 3000); }; return b; }));
+  }
+  // Looks up a typed number, and sets Organic from a leading 9.
+  let auto = {};
+  function number() {
+    const v = F.plu.value.trim(), p = PLU.look(v); if (!p) return; const own = mem.get('codes', {})[p.base], fruit = own?.fruit || p.fruit;
+    F.organic.checked = p.organic;
+    if (fruit && (!F.fruit.value || F.fruit.value === auto.fruit)) { F.fruit.value = fruit; if (!F.variety.value || F.variety.value === auto.variety) F.variety.value = (own || p).variety || ''; }
+    auto = { fruit: F.fruit.value, variety: F.variety.value };
+  }
+
+  let pen = false;
+  function setPen(on) {
+    pen = on; $('redraw').setAttribute('aria-pressed', on);
+    if (on) { const w = img.naturalWidth, h = img.naturalHeight, c = $('crop'), W = c.parentElement.clientWidth, H = Math.min(W, innerHeight * .5); view = { W, H, z: Math.min(W / w, H / h), cx: w / 2, cy: h / 2, angle: 0 }; $('size').textContent = 'Trace around the sticker with your finger.'; drawCrop(); }
+  }
+  $('redraw').onclick = () => { if (pen) { setPen(false); changed(); } else setPen(true); };
+
+  const readMeta = () => { const m = {}; for (const f of FIELDS) m[f] = F[f].value.trim(); m.organic = F.organic.checked; return m; };
+  async function keepDraft() { if (!cur) return; cur.meta = readMeta(); const c = cur; cur = null; await Store.put(c).catch(e => toast(e.message)); }
+
+  const clean = s => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const fileName = (m, n) => clean(`FS-${n ? String(n).padStart(4, '0') : '####'} ` + ([m.brand, m.fruit, m.variety, m.organic && 'Organic', m.plu, m.country].filter(Boolean).join(' ') || 'Unlabelled')).slice(0, 140) + '.jpg';
+  const name = () => { $('fname').textContent = fileName(readMeta()).replace('####', 'number'); };
+  $('meta').addEventListener('input', e => { touched.add(e.target.name); if (e.target.name === 'plu') number(); name(); });
+  $('meta').addEventListener('focusin', e => { if (FIELDS.includes(e.target.name) && e.target.name !== 'date') lastBox = e.target.name; }); $('meta').addEventListener('submit', e => { e.preventDefault(); $('keep').click(); });
+
+  function syncTools() {
+    const t = Math.round((cur.turn - cur.rect.angle) / deg * 2) / 2;
+    $('tilt').value = t; $('tiltOut').textContent = `${t > 0 ? '+' : ''}${t}°`;
+    document.querySelectorAll('[name=shape]').forEach(r => r.checked = r.value === cur.shape);
+    $('edgeRow').hidden = cur.shape !== 'found';
+    $('edge').value = cur.edge / Math.min(cur.start.rect.w, cur.start.rect.h) * 100;
+    $('size').textContent = cur.pxPerMm ? `${(cur.rect.w / cur.pxPerMm).toFixed(1)} × ${(cur.rect.h / cur.pxPerMm).toFixed(1)} mm` : '';
+  }
+  // Until the box is moved by hand, it hugs the outline at whatever angle is set.
+  function hug() { if (!cur.manual && cur.poly) cur.rect = Detect.rectAt(Render.offset(cur.poly, cur.edge), cur.rect.angle); }
+  const changed = () => { hug(); syncTools(); fitView(); };
+
+  const turn = dir => { cur.turn -= dir * 90 * deg; const r = cur.rect; cur.rect = { ...r, w: r.h, h: r.w, angle: r.angle - dir * 90 * deg }; changed(); };
+  for (const id of ['left', 'right', 'reset', 'tilt', 'edge']) $(id).addEventListener(id === 'tilt' || id === 'edge' ? 'input' : 'click', () => { if (pen) setPen(false); cur.adjusted = true; }, true);
+  $('left').onclick = () => turn(-1); $('right').onclick = () => turn(1);
+  $('tilt').oninput = e => { cur.rect.angle = cur.turn - e.target.value * deg; changed(); };
+  $('edge').oninput = e => { cur.edge = e.target.value / 100 * Math.min(cur.start.rect.w, cur.start.rect.h); changed(); };
+  document.querySelectorAll('[name=shape]').forEach(r => r.onchange = () => { cur.shape = r.value; syncTools(); drawCrop(); });
+  $('reset').onclick = () => { Object.assign(cur, { rect: { ...cur.start.rect }, turn: cur.start.rect.angle, shape: cur.start.shape, manual: cur.start.manual, edge: 0 }); changed(); };
+
+  function fitView() {
+    const c = $('crop'), W = c.parentElement.clientWidth, H = Math.min(W * .8, innerHeight * .42), r = cur.rect;
+    view = { W, H, z: Math.min((W - 72) / r.w, (H - 56) / r.h), cx: r.cx, cy: r.cy, angle: r.angle }; drawCrop();
+  }
+  const fromView = (x, y) => { const c = Math.cos(view.angle), s = Math.sin(view.angle), a = (x - view.W / 2) / view.z, b = (y - view.H / 2) / view.z; return [view.cx + a * c - b * s, view.cy + a * s + b * c]; };
+  const toView = (x, y) => { const c = Math.cos(view.angle), s = Math.sin(view.angle), a = x - view.cx, b = y - view.cy; return [view.W / 2 + (a * c + b * s) * view.z, view.H / 2 + (-a * s + b * c) * view.z]; };
+
+  let path = null;
+  function drawCrop() {
+    const c = $('crop'), dpr = Math.min(3, devicePixelRatio || 1), { W, H, z } = view, r = cur.rect;
+    c.width = W * dpr; c.height = H * dpr; c.style.height = H + 'px';
+    const g = c.getContext('2d'); g.scale(dpr, dpr); g.fillStyle = '#efe9da'; g.fillRect(0, 0, W, H);
+    g.save(); g.translate(W / 2, H / 2); g.scale(z, z); g.rotate(-view.angle); g.translate(-view.cx, -view.cy); g.drawImage(img, 0, 0); g.restore();
+    if (pen) { if (path) { Render.tracePoly(g, path.map(p => toView(...p))); g.strokeStyle = '#d8301f'; g.lineWidth = 3; g.stroke(); } return; }
+    g.fillStyle = '#ffffffb0'; g.fillRect(0, 0, W, H);
+    const [mx, my] = toView(r.cx, r.cy), x = mx - r.w * z / 2, y = my - r.h * z / 2, w = r.w * z, h = r.h * z;
+    g.save(); g.translate(x, y); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); Render.drawCrop(g, img, cur, z); g.restore();
+    g.strokeStyle = '#23170c'; g.lineWidth = 1.5; g.strokeRect(x, y, w, h);
+    g.fillStyle = '#d8301f'; g.strokeStyle = '#fff'; g.lineWidth = 2;
+    for (const [i, j] of HANDLES) { g.beginPath(); g.arc(x + w * (i + 1) / 2, y + h * (j + 1) / 2, i && j ? 9 : 7, 0, TAU); g.fill(); g.stroke(); }
+  }
+  const HANDLES = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [1, 0], [0, 1], [-1, 0]];
+  {
+    const c = $('crop'); let d = null; c.classList.add('grab');
+    const at = e => { const b = c.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+    c.addEventListener('pointerdown', e => {
+      if (!cur || d) return;
+      if (pen) { path = [fromView(...at(e))]; d = { pen: true }; c.setPointerCapture(e.pointerId); return; }
+      const [x, y] = at(e), r = cur.rect, [mx, my] = toView(r.cx, r.cy), w = r.w * view.z / 2, h = r.h * view.z / 2;
+      let hit = null, near = 30;
+      for (const q of HANDLES) { const l = Math.hypot(mx + q[0] * w - x, my + q[1] * h - y); if (l < near) { near = l; hit = q; } }
+      if (!hit && (Math.abs(x - mx) > w || Math.abs(y - my) > h)) return;
+      d = { x, y, r: { ...r }, hit }; c.setPointerCapture(e.pointerId);
+    });
+    c.addEventListener('pointermove', e => {
+      if (!d || !cur) return;
+      if (d.pen) { path.push(fromView(...at(e))); drawCrop(); return; }
+      const [x, y] = at(e), dx = (x - d.x) / view.z, dy = (y - d.y) / view.z, r = d.r; let u, v, w = r.w, h = r.h;
+      if (Math.hypot(x - d.x, y - d.y) < 3 && !d.moved) return; d.moved = true;
+      if (d.hit) {
+        const min = 16 / view.z, [i, j] = d.hit;
+        if (i) w = Math.max(min, r.w + i * dx); if (j) h = Math.max(min, r.h + j * dy);
+        u = i * (w - r.w) / 2; v = j * (h - r.h) / 2; // the opposite side stays put
+      } else { u = dx; v = dy; }
+      const co = Math.cos(r.angle), s = Math.sin(r.angle);
+      cur.rect = { ...r, w, h, cx: r.cx + u * co - v * s, cy: r.cy + u * s + v * co }; cur.manual = cur.adjusted = true; syncTools(); drawCrop();
+    });
+    const end = () => {
+      if (d?.pen) {
+        const o = drawn(path, Math.max(img.naturalWidth, img.naturalHeight) * .03); d = path = null; if (!cur) return;
+        if (o) { Object.assign(cur, { poly: o.poly, shape: 'found', edge: 0, manual: false, redrawn: true, sharp: true }); cur.start.poly = true; $('shFound').hidden = false; }
+        setPen(false); changed(); return;
+      }
+      if (d) { const m = d.moved; d = null; if (cur && m) fitView(); } };
+    c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+  }
+
+  $('keep').onclick = async () => {
+    if (!cur) return;
+    const it = cur, fresh = it.status === 'todo'; it.meta = readMeta(); if (fresh) it.status = 'ready';
+    try { await Store.put(it); } catch (e) { if (fresh) it.status = 'todo'; return toast(e.message); }
+    const past = mem.get('past', {});
+    for (const f of ['brand', 'fruit', 'country', 'place']) if (it.meta[f]) past[f] = [it.meta[f], ...(past[f] || []).filter(v => v !== it.meta[f])].slice(0, 40);
+    mem.set('past', past);
+    // Remember codes the built-in list doesn't have, or has differently.
+    const p = PLU.look(it.meta.plu); if (p && it.meta.fruit && it.meta.fruit !== p.fruit) { const codes = mem.get('codes', {}); codes[p.base] = { fruit: it.meta.fruit, variety: it.meta.variety }; mem.set('codes', codes); }
+    if (fresh) { mem.set('lastDate', { on: today(), v: it.meta.date }); mem.set('lastPlace', it.meta.place); }
+    cur = null; review(fresh ? todo()[0] : null);
+  };
+  let armed = 0;
+  $('bin').onclick = async () => {
+    if (Date.now() - armed > 4000) { armed = Date.now(); return toast('Tap Discard again to remove this sticker.', 4000); }
+    armed = 0; const it = cur; cur = null; await Store.remove(it.id).catch(() => { }); queue = queue.filter(q => q !== it); review(todo()[0]);
+  };
+
+  // ---------- 3. Saving ----------
+  const describe = it => {
+    const m = it.meta, mm = sizeOf(it);
+    return [['Brand', m.brand], ['Fruit', m.fruit], ['Variety', m.variety], ['PLU number', m.plu], ['Grown in', m.country], ['Organic', m.organic && 'yes'], ['Date found', m.date], ['Where found', m.place], ['Tags', m.tags], ['Notes', m.notes], ['Size', mm && `${mm[0]} x ${mm[1]} mm`], ['Scanned', it.scanned], ['Text on sticker', (it.words || []).join(' / ')]]
+      .filter(q => q[1]).map(q => q.join(': ')).join('\n');
+  };
+  const sizeOf = it => it.pxPerMm ? [it.rect.w, it.rect.h].map(v => +(v / it.pxPerMm).toFixed(1)) : null;
+  async function finish(it, number) {
+    const c = Render.finished(await loadImg(it.photo), it, { bar: $('bar').checked }), m = it.meta, file = fileName(m, number), description = describe(it);
+    const blob = await Render.jpeg(c, { title: file.replace(/\.jpg$/, ''), description, tags: ['fruit sticker', m.brand, m.fruit, m.variety, m.country, m.plu, ...(m.tags || '').split(',').map(t => t.trim())].filter(Boolean) });
+    c.width = c.height = 0; // hands the memory back straight away on iPhones
+    return { name: file, blob, description };
+  }
+
+  $('bar').checked = mem.get('bar', true); $('bar').onchange = () => { mem.set('bar', $('bar').checked); drawSave(); };
+  let drawRun = 0;
+  async function drawSave() {
+    const run = ++drawRun, items = ready(), rows = [];
+    $('saveTitle').textContent = items.length ? `${items.length} ready to save` : filed.length ? 'All saved' : 'Nothing to save';
+    $('barRow').hidden = !items.some(i => i.pxPerMm);
+    $('saveHint').textContent = !items.length ? '' : Drive.ready ? (Drive.signedIn ? '' : 'Google will ask you to sign in first. Your stickers stay safe on this phone.') : 'Google Drive isn’t set up yet. Tap a picture to see the finished version.';
+    $('toDrive').hidden = !Drive.ready || !items.length; $('toPhone').hidden = !items.length; $('toDrive').disabled = $('toPhone').disabled = working;
+    const ac = $('account'); ac.replaceChildren();
+    if (Drive.folderLink) { const l = document.createElement('a'); l.href = Drive.folderLink; l.target = '_blank'; l.rel = 'noopener'; l.textContent = 'Open the collection in Google Drive'; ac.append(l, document.createElement('br')); }
+    if (Drive.ready && Drive.known) { const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Use a different Google account'; b.onclick = () => { if (working) return; Drive.signOut(); Drive.signIn('save', true); }; ac.append(b); }
+    for (const it of items) {
+      const li = document.createElement('li'), p = document.createElement('button'), im = new Image(), d = document.createElement('div'), s = document.createElement('small'), e = document.createElement('button');
+      p.className = 'pic'; p.setAttribute('aria-label', 'See the finished picture'); im.alt = ''; p.append(im); p.onclick = () => look(it);
+      d.textContent = fileName(it.meta).replace('FS-#### ', '').replace(/\.jpg$/, ''); s.textContent = it.note || (sizeOf(it) ? sizeOf(it).join(' × ') + ' mm' : ''); s.className = it.note ? (it.bad ? 'bad' : 'good') : ''; d.append(s);
+      e.className = 'edit'; e.textContent = 'Edit'; e.hidden = it.status === 'sent'; e.onclick = () => { if (!working) review(it); };
+      li.append(p, d, e); rows.push([it, im]); $('list').append(li); li.dataset.run = run;
+    }
+    for (const f of filed) {
+      const li = document.createElement('li'), d = document.createElement('div'), s = document.createElement('small'); li.dataset.run = run; s.className = 'good'; s.textContent = 'Saved';
+      if (f.link) { const a = document.createElement('a'); a.href = f.link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = f.name; d.append(a); } else d.textContent = f.name;
+      d.append(s); li.append(d); $('list').append(li);
+    }
+    for (const li of [...$('list').children]) if (+li.dataset.run !== run) li.remove();
+    for (const [it, im] of rows) { if (run !== drawRun) return; try { im.src = Render.finished(await loadImg(it.photo), it, { bar: $('bar').checked, max: 220 }).toDataURL('image/jpeg', .8); } catch { } }
+  }
+
+  let lookUrl;
+  async function look(it) {
+    try {
+      const f = await finish(it, 0); URL.revokeObjectURL(lookUrl); lookUrl = URL.createObjectURL(f.blob);
+      $('lookImg').src = lookUrl; $('lookText').textContent = f.name.replace('####', 'number'); $('look').showModal();
+    } catch (e) { toast(e.message); }
+  }
+  $('lookClose').onclick = () => $('look').close();
+
+  async function saveAll() {
+    if (working) return; if (toiling && ready().some(q => !q.checked && !q.failed)) return toast('Still reading the last few stickers. Try again in a moment.');
+    if (!Drive.signedIn) return Drive.signIn('save');
+    working = true; let failed = 0;
+    for (const it of ready()) {
+      it.note = 'Saving…'; it.bad = false; drawSave();
+      try {
+        if (it.status !== 'sent') {
+          it.done = await Drive.savePicture(it.id, n => finish(it, n)); it.status = 'sent'; await Store.put(it).catch(() => { });
+        }
+        const m = it.meta, mm = sizeOf(it) || ['', ''];
+        await Drive.addRow([`FS-${String(it.done.number).padStart(4, '0')}`, it.done.name, m.brand, m.fruit, m.variety, m.plu, m.country, m.organic ? 'Yes' : '', m.date, m.place, m.tags, m.notes, ...mm, it.scanned, it.done.link || '', (it.words || []).join(' / ')].map(v => v ?? ''));
+        filed.push(it.done); queue = queue.filter(q => q !== it); await Store.remove(it.id).catch(() => { });
+      } catch (e) {
+        if (e instanceof Drive.SignIn) { it.note = ''; working = false; drawSave(); return toast('Google needs you to sign in again. Tap Save to continue.'); }
+        failed++; it.bad = true; it.note = (it.status === 'sent' ? 'Picture saved, but not in the index yet. ' : 'Not saved. ') + e.message;
+        if (failed > 1) break;
+      }
+    }
+    working = false; drawSave(); toast(failed ? 'Some stickers weren’t saved. Tap Save to try again.' : 'Saved to Google Drive.');
+  }
+  $('toDrive').onclick = saveAll;
+
+  // Pictures are made first and saved on a second tap, because iPhones only open the share sheet straight after a tap.
+  let pack = [];
+  $('toPhone').onclick = async () => {
+    if (working) return;
+    if (toiling && ready().some(q => !q.checked && !q.failed)) return toast('Still reading the last few stickers. Try again in a moment.');
+    const b = $('toPhone'), items = ready(); b.disabled = true; b.textContent = 'Preparing…'; dropPack();
+    try {
+      for (const it of items) {
+        if (!it.localNumber) { it.localNumber = mem.get('localNumber', 0) + 1; mem.set('localNumber', it.localNumber); await Store.put(it).catch(() => { }); }
+        const f = await finish(it, it.localNumber), file = new File([f.blob], f.name, { type: 'image/jpeg' });
+        const li = document.createElement('li'), im = new Image(), t = document.createElement('span'), s = document.createElement('button');
+        const url = URL.createObjectURL(file); im.src = url; im.alt = t.textContent = f.name; s.className = 'edit'; s.textContent = 'Save'; s.setAttribute('aria-label', `Save ${f.name}`); s.onclick = () => keepFiles([file], s);
+        li.append(im, t, s); $('phoneList').append(li); pack.push({ file, url });
+      }
+      $('phoneAll').hidden = pack.length < 2; $('phoneAll').textContent = `Save all ${pack.length} pictures`;
+      $('phoneNote').textContent = ''; $('phone').showModal(); $('phone').scrollTop = 0;
+    } catch (e) { dropPack(); toast(e.message); }
+    b.disabled = working; b.textContent = 'Save to this phone';
+  };
+  const dropPack = () => { pack.forEach(p => URL.revokeObjectURL(p.url)); pack = []; $('phoneList').replaceChildren(); };
+  $('phoneAll').onclick = () => keepFiles(pack.map(p => p.file), $('phoneAll'));
+  $('phoneClose').onclick = () => $('phone').close(); $('phone').onclose = dropPack;
+
+  // Share sheet first (Photos or Files). Without one, a plain download, with several pictures bundled into a single zip.
+  async function keepFiles(files, button) {
+    const note = $('phoneNote'); note.textContent = ''; button.disabled = true;
+    try {
+      if (navigator.canShare?.({ files })) { await navigator.share({ files }); note.textContent = 'Done. The stickers also stay in the app.'; return; }
+      const one = files.length === 1 ? files[0] : new File([await Zip.make(files)], `Fruit stickers ${today()}.zip`, { type: 'application/zip' });
+      if (window.saveFile) await window.saveFile(one);
+      else { const a = document.createElement('a'), u = URL.createObjectURL(one); a.href = u; a.download = one.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+      note.textContent = files.length > 1 ? 'Sent to your phone as one zip file. Open it in the Files app, usually under Downloads, and tap it to see the pictures.' : 'Sent to your phone. If you didn’t choose a place, look in the Files app under Downloads.';
+    } catch (e) {
+      if (e.name !== 'AbortError' && e.code !== 'declined') note.textContent = 'That didn’t save. Press and hold a picture above, then choose Save to Photos.';
+    } finally { button.disabled = false; }
+  }
+
+  addEventListener('resize', () => { if (cur) fitView(); else if (shot && !$('check').hidden) drawPhoto(); });
+
+  // ---------- Start ----------
+  (async () => {
+    const back = Drive.ready && Drive.finishSignIn();
+    queue = await Store.all().catch(() => []);
+    for (const q of queue) { q.note = ''; q.bad = false; q.failed = false; }
+    navigator.storage?.persist?.().catch(() => { });
+    if (back?.error) { go(ready().length ? 'save' : 'home'); toast(back.error, 8000); }
+    else if (back?.then === 'save') { go('save'); if (ready().length) saveAll(); }
+    else go('home');
+    if (window.STICKER_SAMPLE) { $('sample').hidden = false; $('sample').onclick = async () => { document.querySelector('[name=coin][value=penny]').checked = true; openPhoto(window.STICKER_SAMPLE); }; }
+    else if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  })();
+}
