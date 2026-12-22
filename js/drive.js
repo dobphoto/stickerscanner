@@ -71,7 +71,7 @@ const Drive = (() => {
     const number = p.next, f = await make(number);
     const meta = { name: f.name, parents: [p.folder], description: f.description, contentHints: { indexableText: f.description }, appProperties: { stickerRole: 'picture', stickerUid: uid, stickerNumber: String(number) } };
     const cut = 'sticker' + uid.replace(/\W/g, '');
-    const body = new Blob([`--${cut}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${cut}\r\nContent-Type: image/jpeg\r\n\r\n`, f.blob, `\r\n--${cut}--`]);
+    const body = new Blob([`--${cut}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${cut}\r\nContent-Type: image/png\r\n\r\n`, f.blob, `\r\n--${cut}--`]);
     const r = await call(`${UP}?uploadType=multipart&fields=id,name,webViewLink`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${cut}` }, body });
     p.next++;
     return { id: r.id, link: r.webViewLink, name: r.name, number };

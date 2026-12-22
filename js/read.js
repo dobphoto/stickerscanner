@@ -94,25 +94,55 @@ const Reader = (() => {
     return out;
   }
 
-  // Which way up most of the print reads, in radians, or null if it's unclear.
-  function upright(got) {
-    let X = 0, Y = 0, all = 0;
-    for (const g of got) { const n = g.text.replace(/\W/g, '').length; if (g.conf < .85 || n < 3) continue; const w = g.h * g.h * n; X += w * Math.cos(g.angle); Y += w * Math.sin(g.angle); all += w; }
-    return all && Math.hypot(X, Y) / all > .8 ? Math.atan2(Y, X) : null;
+  const off = (a, b, round) => Math.abs(a - b - Math.round((a - b) / round) * round); // how far apart two angles are, ignoring whole turns of `round`
+  const mean = (list, round) => { const k = 2 * Math.PI / round; let x = 0, y = 0; for (const [a, w] of list) { x += w * Math.cos(k * a); y += w * Math.sin(k * a); } return Math.atan2(y, x) / k; };
+
+  // The direction across a barcode's bars, or null. Bars show up as patches with many edges that all face the same way.
+  function barcode(c) {
+    const w = c.width, h = c.height, B = 24, px = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, v = new Float32Array(w * h), hits = [];
+    for (let i = 0; i < v.length; i++) v[i] = (px[i * 4] + px[i * 4 + 1] * 2 + px[i * 4 + 2]) / 4;
+    for (let by = 1; by + B < h; by += B / 2) for (let bx = 1; bx + B < w; bx += B / 2) {
+      let xx = 0, yy = 0, xy = 0, white = 0;
+      for (let y = by; y < by + B; y++) for (let x = bx; x < bx + B; x++) { const i = y * w + x, gx = v[i + 1] - v[i - 1], gy = v[i + w] - v[i - w]; xx += gx * gx; yy += gy * gy; xy += gx * gy; if (px[i * 4 + 3] && v[i] > 250) white++; }
+      const sum = xx + yy, along = Math.hypot(xx - yy, 2 * xy) / (sum || 1); if (sum / B / B < 500 || along < .82) continue;
+      const a = Math.atan2(2 * xy, xx - yy) / 2, cx = Math.cos(a), cy = Math.sin(a); let up = 0, down = 0;
+      for (let y = by; y < by + B; y++) for (let x = bx; x < bx + B; x++) { const i = y * w + x, g = (v[i + 1] - v[i - 1]) * cx + (v[i + w] - v[i - w]) * cy; if (g > 0) up += g; else down -= g; }
+      if (Math.min(up, down) / Math.max(up, down) > .5) hits.push([a, sum * along]); // one lone edge only goes from light to dark
+    }
+    let best = null, most = 0;
+    for (const [a] of hits) { let n = 0; for (const q of hits) if (off(q[0], a, Math.PI) < .1) n++; if (n > most) { most = n; best = a; } }
+    if (most < 14 || most < hits.length * .5) return null;
+    return mean(hits.filter(q => off(q[0], best, Math.PI) < .1), Math.PI);
+  }
+
+  // How far the sticker leans, in radians, or null if it's unclear. The print decides, counting its number and any print square to
+  // the barcode double. The barcode then gives the exact angle if it nearly agrees; some are printed on a slant, so otherwise the print wins.
+  function upright(got, bars, plu) {
+    const say = got.map(g => ({ a: g.angle, n: g.text.replace(/\W/g, '').length, g })).filter(q => q.g.conf >= .8 && q.n >= 3)
+      .map(q => ({ a: q.a, w: q.g.h * q.n * q.g.conf * (plu && q.g.text.includes(plu) ? 2 : 1) * (bars != null && off(q.a, bars, Math.PI / 2) < .15 ? 2 : 1) }));
+    let best = null, top = 0, all = 0;
+    for (const q of say) { all += q.w; let s = 0; for (const o of say) s += o.w * Math.max(0, 1 - off(o.a, q.a, 2 * Math.PI) / .35); if (s > top) { top = s; best = q.a; } }
+    if (best == null || top < all * .4) return null;
+    const lean = mean(say.filter(o => off(o.a, best, 2 * Math.PI) < .2).map(o => [o.a, o.w]), 2 * Math.PI);
+    if (bars == null || off(lean, bars, Math.PI / 2) > .09) return lean;
+    return bars + Math.round((lean - bars) / (Math.PI / 2)) * Math.PI / 2;
   }
 
   async function read(img, it, known) {
     await Promise.all([Outline.add('text'), Outline.add('read')]);
-    let got = [], res = null;
-    for (const [turn, lift] of [[0, true], [90, true], [0, false], [45, false]]) {
+    let got = [], res = null, bars;
+    for (let pass = 0; pass < 4; pass++) {
+      // Print is mostly square to the barcode, so later looks level that first.
+      const level = bars != null && off(bars, 0, Math.PI / 2) > .15 ? -bars * 180 / Math.PI : null, [turn, lift] = [[0, true], [level ?? 90, true], [level == null ? 0 : level + 90, false], [level == null ? 45 : 0, false]][pass];
       const c = sheet(img, it, turn, 960, lift);
+      if (bars === undefined) bars = barcode(c);
       for (const b of await lines(c)) { const w = await words(c, b); if (w && w.conf > .55) got.push({ ...w, angle: w.angle - turn * Math.PI / 180, turn }); }
       res = understand(got, known);
-      if (res.plu && (PLU.look(res.plu).fruit || known?.codes?.[PLU.look(res.plu).base])) break;
+      if (res.plu && (PLU.look(res.plu).fruit || known?.codes?.[PLU.look(res.plu).base]) && upright(got, bars, res.plu) != null) break;
     }
     const seen = new Set(); res.words = got.filter(g => g.conf > .7 && !seen.has(plain(g.text)) && seen.add(plain(g.text)) && plain(g.text).length > 1).map(g => g.text);
     res.text = res.words.join(' / ');
-    return { ...res, angle: upright(got.filter(g => g.turn === 0)) ?? upright(got), got };
+    return { ...res, angle: upright(got, bars, res.plu), bars, got };
   }
   return { read, understand };
 })();

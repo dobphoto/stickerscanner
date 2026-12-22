@@ -1,4 +1,4 @@
-// Bundles files into one plain zip (no squeezing, since JPEGs are already small).
+// Bundles files into one plain zip (no squeezing, since pictures are already small).
 const Zip = (() => {
   const table = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
   const crc = d => { let c = ~0; for (const b of d) c = table[(c ^ b) & 255] ^ (c >>> 8); return ~c >>> 0; };
@@ -17,5 +17,5 @@ const Zip = (() => {
     }
     return new Blob([...body, ...list, pack([[4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, listSize], [4, at], [2, 0]])], { type: 'application/zip' });
   }
-  return { make };
+  return { make, crc };
 })();

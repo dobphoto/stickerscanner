@@ -315,8 +315,8 @@
   // Turns the sticker so its print reads the right way up, unless it has already been adjusted.
   function standUp(it, angle) {
     if (angle == null || it.adjusted || it.manual) return;
-    const q = Math.PI / 2, by = it.oval ? angle : Math.round(angle / q) * q; if (Math.abs(by) < 2 * deg) return;
-    const a = it.rect.angle + by; it.rect = Detect.rectAt(it.poly || corners(it.rect), a); it.turn = a; it.start.rect = { ...it.rect };
+    if (Math.abs(angle) < .3 * deg) return;
+    const a = it.rect.angle + angle; it.rect = Detect.rectAt(it.poly || corners(it.rect), a); it.turn = a; it.start.rect = { ...it.rect };
     if (cur === it && !pen) { syncTools(); fitView(); }
   }
   let lastBox = 'brand'; const touched = new Set();
@@ -345,7 +345,7 @@
   async function keepDraft() { if (!cur) return; cur.meta = readMeta(); const c = cur; cur = null; await Store.put(c).catch(e => toast(e.message)); }
 
   const clean = s => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const fileName = (m, n) => clean(`FS-${n ? String(n).padStart(4, '0') : '####'} ` + ([m.brand, m.fruit, m.variety, m.organic && 'Organic', m.plu, m.country].filter(Boolean).join(' ') || 'Unlabelled')).slice(0, 140) + '.jpg';
+  const fileName = (m, n) => clean(`FS-${n ? String(n).padStart(4, '0') : '####'} ` + ([m.brand, m.fruit, m.variety, m.organic && 'Organic', m.plu, m.country].filter(Boolean).join(' ') || 'Unlabelled')).slice(0, 140) + '.png';
   const name = () => { $('fname').textContent = fileName(readMeta()).replace('####', 'number'); };
   $('meta').addEventListener('input', e => { touched.add(e.target.name); if (e.target.name === 'plu') number(); name(); });
   $('meta').addEventListener('focusin', e => { if (FIELDS.includes(e.target.name) && e.target.name !== 'date') lastBox = e.target.name; }); $('meta').addEventListener('submit', e => { e.preventDefault(); $('keep').click(); });
@@ -454,7 +454,7 @@
   const sizeOf = it => it.pxPerMm ? [it.rect.w, it.rect.h].map(v => +(v / it.pxPerMm).toFixed(1)) : null;
   async function finish(it, number) {
     const c = Render.finished(await loadImg(it.photo), it, { bar: $('bar').checked }), m = it.meta, file = fileName(m, number), description = describe(it);
-    const blob = await Render.jpeg(c, { title: file.replace(/\.jpg$/, ''), description, tags: ['fruit sticker', m.brand, m.fruit, m.variety, m.country, m.plu, ...(m.tags || '').split(',').map(t => t.trim())].filter(Boolean) });
+    const blob = await Render.png(c, { title: file.replace(/\.png$/, ''), description, tags: ['fruit sticker', m.brand, m.fruit, m.variety, m.country, m.plu, ...(m.tags || '').split(',').map(t => t.trim())].filter(Boolean) });
     c.width = c.height = 0; // hands the memory back straight away on iPhones
     return { name: file, blob, description };
   }
@@ -473,7 +473,7 @@
     for (const it of items) {
       const li = document.createElement('li'), p = document.createElement('button'), im = new Image(), d = document.createElement('div'), s = document.createElement('small'), e = document.createElement('button');
       p.className = 'pic'; p.setAttribute('aria-label', 'See the finished picture'); im.alt = ''; p.append(im); p.onclick = () => look(it);
-      d.textContent = fileName(it.meta).replace('FS-#### ', '').replace(/\.jpg$/, ''); s.textContent = it.note || (sizeOf(it) ? sizeOf(it).join(' × ') + ' mm' : ''); s.className = it.note ? (it.bad ? 'bad' : 'good') : ''; d.append(s);
+      d.textContent = fileName(it.meta).replace('FS-#### ', '').replace(/\.png$/, ''); s.textContent = it.note || (sizeOf(it) ? sizeOf(it).join(' × ') + ' mm' : ''); s.className = it.note ? (it.bad ? 'bad' : 'good') : ''; d.append(s);
       e.className = 'edit'; e.textContent = 'Edit'; e.hidden = it.status === 'sent'; e.onclick = () => { if (!working) review(it); };
       li.append(p, d, e); rows.push([it, im]); $('list').append(li); li.dataset.run = run;
     }
@@ -527,7 +527,7 @@
     try {
       for (const it of items) {
         if (!it.localNumber) { it.localNumber = mem.get('localNumber', 0) + 1; mem.set('localNumber', it.localNumber); await Store.put(it).catch(() => { }); }
-        const f = await finish(it, it.localNumber), file = new File([f.blob], f.name, { type: 'image/jpeg' });
+        const f = await finish(it, it.localNumber), file = new File([f.blob], f.name, { type: 'image/png' });
         const li = document.createElement('li'), im = new Image(), t = document.createElement('span'), s = document.createElement('button');
         const url = URL.createObjectURL(file); im.src = url; im.alt = t.textContent = f.name; s.className = 'edit'; s.textContent = 'Save'; s.setAttribute('aria-label', `Save ${f.name}`); s.onclick = () => keepFiles([file], s);
         li.append(im, t, s); $('phoneList').append(li); pack.push({ file, url });
