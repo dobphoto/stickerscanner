@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sticker Scanner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffcf24">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Stickers">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<p id="toast" role="status" aria-live="polite"></p>
+
+<main id="home" class="screen">
+  <h1>Sticker Scanner</h1>
+  <label class="shutter" for="cam"><span>Take a photo</span><small>one sticker or a whole sheet</small></label>
+  <input id="cam" type="file" accept="image/*" capture="environment" class="hide">
+  <div class="row">
+    <label class="btn quiet" for="lib">Choose a photo</label>
+    <input id="lib" type="file" accept="image/*" class="hide">
+    <button id="sample" class="btn quiet" hidden>Try a sample sheet</button>
+  </div>
+  <fieldset class="seg" id="coins"><legend>Is there a coin in the photo, for true size?</legend>
+    <label><input type="radio" name="coin" value="" checked><span>No coin</span></label>
+    <label><input type="radio" name="coin" value="penny"><span>Penny</span></label>
+    <label><input type="radio" name="coin" value="quarter"><span>Quarter</span></label>
+  </fieldset>
+  <section class="panel" id="waiting" hidden>
+    <p id="waitText"></p>
+    <div class="row"><button id="goReview" class="btn">Review</button><button id="goSave" class="btn">Save</button></div>
+  </section>
+  <ul class="tips">
+    <li>Hold the phone flat above the sheet, not at an angle.</li>
+    <li>Leave a gap between stickers, and keep each one whole in the photo.</li>
+    <li>Lay the coin on the same sheet, near the middle.</li>
+  </ul>
+  <p id="driveLine"></p>
+</main>
+
+<main id="check" class="screen" hidden>
+  <header><button class="back" data-go="home">Cancel</button><h2 id="checkTitle"></h2></header>
+  <p id="checkHint"></p>
+  <div class="stage"><canvas id="photo"></canvas><p id="busy" role="status" hidden><span id="busyText"></span><progress id="busyBar" max="1"></progress></p></div>
+  <div class="row tools">
+    <button id="tBox" class="btn quiet" aria-pressed="false">Box a sticker</button>
+    <button id="tPen" class="btn quiet" aria-pressed="false">Draw around one</button>
+    <button id="tCoin" class="btn quiet" aria-pressed="false" hidden>Mark the coin</button>
+    <button id="more" class="btn quiet">Look harder</button>
+  </div>
+  <footer><button id="accept" class="btn main">Review</button></footer>
+</main>
+
+<main id="review" class="screen" hidden>
+  <header><button class="back" data-go="home">Later</button><h2 id="revTitle"></h2><button id="bin" class="back">Discard</button></header>
+  <div class="stage"><canvas id="crop"></canvas></div>
+  <p id="size"></p>
+  <div class="row tools">
+    <button id="left" class="btn quiet" aria-label="Turn left a quarter">Turn left</button>
+    <button id="right" class="btn quiet" aria-label="Turn right a quarter">Turn right</button>
+    <button id="redraw" class="btn quiet" aria-pressed="false">Redraw outline</button>
+  </div>
+  <details id="fine"><summary>Fine-tune the cut-out</summary>
+  <label class="slide">Straighten <output id="tiltOut"></output><input id="tilt" type="range" min="-45" max="45" step="0.5"></label>
+  <fieldset class="seg" id="shapes"><legend>Cut out along</legend>
+    <label id="shFound"><input type="radio" name="shape" value="found"><span>Outline</span></label>
+    <label><input type="radio" name="shape" value="oval"><span>Oval</span></label>
+    <label><input type="radio" name="shape" value="box"><span>Whole box</span></label>
+  </fieldset>
+  <label class="slide" id="edgeRow">Outline tighter or looser<input id="edge" type="range" min="-6" max="14" step="0.5"></label>
+    <button id="reset" class="btn quiet">Start over</button>
+  </details>
+  <p id="reading" role="status" hidden></p>
+  <div id="chips" class="row" hidden></div>
+  <form id="meta" autocomplete="off">
+    <label>Brand<input name="brand" list="dBrand" autocapitalize="words"></label>
+    <label>Fruit or vegetable<input name="fruit" list="dFruit" autocapitalize="words"></label>
+    <label>Variety<input name="variety" autocapitalize="words"></label>
+    <label>PLU number<input name="plu" inputmode="numeric" maxlength="6"></label>
+    <label>Grown in<input name="country" list="dCountry" autocapitalize="words"></label>
+    <label>Date found<input name="date" type="date"></label>
+    <label class="wide">Where you found it<input name="place" list="dPlace"></label>
+    <label class="wide">Tags, separated by commas<input name="tags"></label>
+    <label class="wide">Notes<textarea name="notes" rows="2"></textarea></label>
+    <label class="tick wide"><input name="organic" type="checkbox"><span>Organic</span></label>
+  </form>
+  <p class="file">Filename: <b id="fname"></b></p>
+  <footer><button id="keep" class="btn main">Keep and go on</button></footer>
+  <datalist id="dBrand"></datalist><datalist id="dFruit"></datalist><datalist id="dCountry"></datalist><datalist id="dPlace"></datalist>
+</main>
+
+<main id="save" class="screen" hidden>
+  <header><button class="back" data-go="home">Home</button><h2 id="saveTitle"></h2></header>
+  <p id="saveHint"></p>
+  <label class="tick" id="barRow"><input id="bar" type="checkbox" checked><span>Add a 10 mm scale bar to stickers measured with a coin</span></label>
+  <ul id="list"></ul>
+  <p id="account"></p>
+  <footer>
+    <button id="toDrive" class="btn main">Save to Google Drive</button>
+    <button id="toPhone" class="btn quiet">Save to this phone</button>
+  </footer>
+</main>
+
+<dialog id="look"><img id="lookImg" alt="Finished sticker picture"><p id="lookText"></p><button class="btn main" id="lookClose">Close</button></dialog>
+
+<dialog id="phone"><h2>Save to this phone</h2><p>Tap Save, or press and hold a picture and choose Save to Photos.</p><ul id="phoneList"></ul><div><p id="phoneNote" role="status"></p><button class="btn main" id="phoneAll"></button><button class="btn quiet" id="phoneClose">Close</button></div></dialog>
+
+<script src="js/config.js"></script>
+<script src="js/render.js"></script>
+<script src="js/detect.js"></script>
+<script src="js/outline.js"></script>
+<script src="js/plu.js"></script>
+<script src="js/read.js"></script>
+<script src="js/zip.js"></script>
+<script src="js/store.js"></script>
+<script src="js/drive.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
