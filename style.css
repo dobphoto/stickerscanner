@@ -81,7 +81,7 @@ dialog img { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto 1
 #phoneList .edit { min-height: 44px; padding: 0 18px; border: 2px solid var(--leaf); border-radius: 22px; background: #fff; color: var(--leaf); font: inherit; font-weight: 600; }
 #phone > div { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 4px 16px 16px; background: #fff; border-top: 1px solid var(--rule); } #phoneNote { margin: 8px 0 0; } #phoneNote:empty { display: none; }
 #coin .btn { width: 100%; margin-top: 8px; } #coin { max-height: 94dvh; overflow: auto; } #coin h2 { margin-bottom: 6px; } #coin p { margin-bottom: 8px; } #coin .slide, #coin fieldset { margin-bottom: 8px; }
-#coinView { display: block; width: min(100%, 36dvh); aspect-ratio: 1; margin: 0 auto 8px; touch-action: none; border-radius: 12px; background: #efe9da; }
+#coinView { display: block; width: min(100%, 44dvh); aspect-ratio: 1; margin: 0 auto 8px; touch-action: none; border-radius: 12px; background: #efe9da; }
 #myLine { display: block; margin: -8px auto 8px; }
 h2:focus { outline: none; } #zoom { margin-bottom: 8px; }
 
@@ -94,3 +94,4 @@ input[type=search] { display: block; width: 100%; min-height: 46px; margin-top: 
 .designs img { flex: none; width: 76px; height: 76px; object-fit: contain; border: 1px solid var(--rule); border-radius: 8px; background: #fff; } .designs span { flex: 1; overflow-wrap: anywhere; } .designs small { display: block; font-size: 14px; } .designs b { flex: none; font-variant-numeric: tabular-nums; }
 #picker, #design { max-height: 88dvh; overflow: auto; } #picker h2, #design h2 { margin: 0 0 10px; } #design .btn, #picker .btn { width: 100%; margin-top: 8px; } #design > img { max-height: 34vh; } #dText { white-space: pre-line; }
 #dCopies { list-style: none; margin: 0 0 8px; padding: 0; } #dCopies li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; border-top: 1px solid var(--rule); overflow-wrap: anywhere; } #dCopies .link { flex: none; }
+#coinEdges { display: block; width: 100%; margin-bottom: 10px; } #coin .cap { font-size: 14px; margin-bottom: 4px; } #coin .foot { position: sticky; bottom: -16px; margin: 8px -16px -16px; padding: 4px 16px 16px; background: #fff; border-top: 1px solid var(--rule); }

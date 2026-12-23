@@ -140,13 +140,16 @@
 
 <dialog id="look"><img id="lookImg" alt="Finished sticker picture"><p id="lookText"></p><button class="btn main" id="lookClose">Close</button></dialog>
 
-<dialog id="coin"><h2 tabindex="-1" autofocus>Is this the coin?</h2><p id="coinNote"></p><canvas id="coinView"></canvas>
-  <label class="slide">Ring size<input id="coinSize" type="range" min="-12" max="12" step="0.25"></label>
+<dialog id="coin"><h2 tabindex="-1" autofocus>Is this line on the coin’s edge?</h2><p id="coinNote"></p><canvas id="coinView" aria-label="Close-up of the coin with its edge marked"></canvas>
+  <p class="cap">The edge, closer: top, right, bottom, left</p><canvas id="coinEdges" aria-hidden="true"></canvas>
+  <label class="slide">Line bigger or smaller<input id="coinSize" type="range" min="-12" max="12" step="0.25"></label>
   <fieldset class="seg"><legend>Which coin is it?</legend>
     <label><input type="radio" name="coinIs" value="penny"><span>Penny</span></label>
     <label><input type="radio" name="coinIs" value="quarter"><span>Quarter</span></label>
   </fieldset>
-  <button class="btn main" id="coinYes">Yes, use this size</button><button class="btn quiet" id="coinCircle">Circle the coin myself</button><button class="btn quiet" id="coinNo">Carry on without sizes</button></dialog>
+  <p id="coinScale"></p>
+  <button class="btn quiet" id="coinNext"></button><button class="btn quiet" id="coinNo">Carry on without sizes</button>
+  <div class="foot"><button class="btn main" id="coinYes">Yes, use this size</button></div></dialog>
 
 <dialog id="phone"><h2>Save to this phone</h2><p>Tap Save, or press and hold a picture and choose Save to Photos.</p><ul id="phoneList"></ul><div><p id="phoneNote" role="status"></p><button class="btn main" id="phoneAll"></button><button class="btn quiet" id="phoneClose">Close</button></div></dialog>
 
@@ -154,6 +157,7 @@
 <script src="js/render.js"></script>
 <script src="js/detect.js"></script>
 <script src="js/outline.js"></script>
+<script src="js/coin.js"></script>
 <script src="js/plu.js"></script>
 <script src="js/read.js"></script>
 <script src="js/print.js"></script>
