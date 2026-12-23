@@ -144,6 +144,6 @@ const Reader = (() => {
     res.text = res.words.join(' / ');
     return { ...res, angle: upright(got, bars, res.plu), bars, got };
   }
-  return { read, understand };
+  return { read, understand, plain, apart };
 })();
 if (typeof window !== 'undefined') window.Reader = Reader;

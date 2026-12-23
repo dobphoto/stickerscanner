@@ -35,6 +35,7 @@
     <p id="waitText"></p>
     <div class="row"><button id="goReview" class="btn">Review</button><button id="goSave" class="btn">Save</button></div>
   </section>
+  <button id="goCollection" class="btn quiet big" hidden></button>
   <ul class="tips">
     <li>Hold the phone flat above the sheet, not at an angle.</li>
     <li>Leave a gap between stickers, and keep each one whole in the photo.</li>
@@ -69,6 +70,15 @@
     <button id="right" class="btn quiet" aria-label="Turn right a quarter">Turn right</button>
     <button id="redraw" class="btn quiet" aria-pressed="false">Redraw outline</button>
   </div>
+  <section id="match" class="panel" hidden>
+    <p id="matchText"></p>
+    <div class="pair"><figure><img id="matchNew" alt="The sticker you just scanned"><figcaption>This one</figcaption></figure><figure><img id="matchOld" alt="The closest sticker in your collection"><figcaption id="matchId"></figcaption></figure></div>
+    <fieldset class="seg"><legend class="hide">Is it the same design?</legend>
+      <label><input type="radio" name="same" value="copy"><span>Same design</span></label>
+      <label><input type="radio" name="same" value="new"><span>A new design</span></label>
+    </fieldset>
+  </section>
+  <button id="matchPick" class="link" hidden>Choose from my collection instead</button>
   <button id="myLine" class="link" hidden>Not right? Cut along the line I drew instead</button>
   <details id="fine"><summary>Fine-tune the cut-out</summary>
   <label class="slide">Straighten <output id="tiltOut"></output><input id="tilt" type="range" min="-45" max="45" step="0.5"></label>
@@ -111,6 +121,23 @@
   </footer>
 </main>
 
+<main id="collection" class="screen" hidden>
+  <header><button class="back" data-go="home">Home</button><h2>My collection</h2></header>
+  <p id="colCount"></p>
+  <p id="colAccount"></p>
+  <label id="colFind">Search<input id="colSearch" type="search" placeholder="Brand, fruit, number or ID" autocomplete="off"></label>
+  <fieldset class="seg" id="colSort"><legend>Show first</legend>
+    <label><input type="radio" name="sort" value="new" checked><span>Newest</span></label>
+    <label><input type="radio" name="sort" value="most"><span>Most copies</span></label>
+  </fieldset>
+  <ul id="colList" class="designs"></ul>
+</main>
+
+<dialog id="design"><h2 id="dId" tabindex="-1" autofocus></h2><img id="dPic" alt=""><p id="dText"></p><ul id="dCopies"></ul>
+  <button class="btn quiet" id="dJoin">Same as another design</button><button class="btn main" id="dClose">Close</button></dialog>
+
+<dialog id="picker"><h2 id="pickTitle" tabindex="-1" autofocus></h2><label>Search<input id="pickSearch" type="search" placeholder="Brand, fruit, number or ID" autocomplete="off"></label><ul id="pickList" class="designs"></ul><button class="btn quiet" id="pickClose">Cancel</button></dialog>
+
 <dialog id="look"><img id="lookImg" alt="Finished sticker picture"><p id="lookText"></p><button class="btn main" id="lookClose">Close</button></dialog>
 
 <dialog id="coin"><h2 tabindex="-1" autofocus>Is this the coin?</h2><p id="coinNote"></p><canvas id="coinView"></canvas>
@@ -129,9 +156,11 @@
 <script src="js/outline.js"></script>
 <script src="js/plu.js"></script>
 <script src="js/read.js"></script>
+<script src="js/print.js"></script>
 <script src="js/zip.js"></script>
 <script src="js/store.js"></script>
 <script src="js/drive.js"></script>
+<script src="js/collection.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

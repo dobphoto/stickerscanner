@@ -20,6 +20,7 @@
     document.body.dataset.at = name; scrollTo(0, 0);
     if (name === 'home') { shot = null; filed = []; drawHome(); }
     if (name === 'save') drawSave();
+    if (name === 'collection') drawCollection();
   }
   document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', async () => {
     if (working) return toast('Still saving. One moment.');
@@ -34,11 +35,13 @@
     $('waiting').hidden = !(a + b);
     $('waitText').textContent = [a && many(a, 'sticker') + ' to review', b && many(b, 'sticker') + ' ready to save'].filter(Boolean).join(', ') + '.';
     $('goReview').hidden = !a; $('goSave').hidden = !b;
+    const n = Collection.groups(), total = n.reduce((s, g) => s + g.count, 0); $('goCollection').hidden = !total && !Drive.ready; $('goCollection').textContent = total ? `My collection: ${tally(n)}` : 'My collection';
     const d = $('driveLine'); d.textContent = '';
     if (Drive.folderLink) { const l = document.createElement('a'); l.href = Drive.folderLink; l.target = '_blank'; l.rel = 'noopener'; l.textContent = 'Open the collection in Google Drive'; d.append(l); }
   }
   $('goReview').onclick = () => review(todo()[0]);
-  $('goSave').onclick = () => go('save');
+  $('goSave').onclick = () => go('save'); $('goCollection').onclick = () => go('collection');
+  const tally = gs => `${many(gs.length, 'design')}, ${many(gs.reduce((s, g) => s + g.count, 0), 'sticker')}`;
 
   // ---------- 1. The photo ----------
   const coinKind = () => document.querySelector('[name=coin]:checked').value;
@@ -317,8 +320,7 @@
     for (const f of FIELDS) F[f].value = m[f] || ''; F.organic.checked = !!m.organic;
     const left = todo().length;
     $('revTitle').textContent = it.status === 'todo' ? (left > 1 ? `${left} to review` : 'Last one') : 'Edit sticker';
-    $('keep').textContent = it.status === 'todo' && left > 1 ? 'Keep and go on' : 'Keep';
-    $('shFound').hidden = !it.poly; $('myLine').hidden = $('cropBusy').hidden = true; setPen(false); syncTools(); fitView(); touched.clear(); auto = { fruit: F.fruit.value, variety: F.variety.value }; lastBox = 'brand'; showWords(it); name(); if (!it.checked && !it.failed) reading('Reading the sticker…'); toil();
+    $('shFound').hidden = !it.poly; $('myLine').hidden = $('cropBusy').hidden = true; setPen(false); syncTools(); fitView(); touched.clear(); auto = { fruit: F.fruit.value, variety: F.variety.value }; lastBox = 'brand'; showWords(it); name(); lent = {}; showMatch(it); if (!it.checked && !it.failed) reading('Reading the sticker…'); toil();
   }
 
   // Works through the queue in the background, current sticker first: a finer outline, then the print on it.
@@ -334,7 +336,8 @@
           await inTurn(() => sharpen(it, pic));
           const r = await inTurn(() => Reader.read(pic, it, { codes: mem.get('codes', {}), brands: mem.get('past', {}).brand || [] }));
           it.checked = true; it.words = r.words; fill(it, r); standUp(it, r.angle);
-          if (cur === it) showWords(it);
+          if (it.status === 'ready' && !it.key && cur !== it) Collection.assign(it, Collection.best(lookOf(it, pic), it)); // kept before it had been read
+          if (cur === it) { showWords(it); showMatch(it); }
           if (!cur && document.body.dataset.at === 'save' && !working) drawSave();
           if (queue.includes(it)) await Store.put(cur === it ? { ...it, meta: { ...it.meta, ...readMeta() } } : it);
         } catch (e) { console.error(e); it.failed = true; if (cur === it) reading('I couldn’t read this one. Please type the details.'); }
@@ -408,7 +411,7 @@
   function recut(it, poly, oval) {
     const angle = it.rect.angle, rect = Detect.rectAt(poly, angle);
     Object.assign(it, { poly, rect, shape: 'found', edge: 0, manual: false, adjusted: false, redrawn: true, sharp: true, oval: !!oval, turn: angle, checked: false, failed: false }); it.start = { rect: { ...rect }, shape: 'found', manual: false };
-    if (cur === it) { $('shFound').hidden = false; changed(); toil(); } else Store.put(it).catch(() => { });
+    if (cur === it) { match = null; keepLabel(); $('match').hidden = $('matchPick').hidden = true; $('shFound').hidden = false; changed(); toil(); } else Store.put(it).catch(() => { });
   }
 
   const readMeta = () => { const m = {}; for (const f of FIELDS) m[f] = F[f].value.trim(); m.organic = F.organic.checked; return m; };
@@ -500,7 +503,7 @@
 
   $('keep').onclick = async () => {
     if (!cur) return;
-    const it = cur, fresh = it.status === 'todo'; it.meta = readMeta(); if (fresh) it.status = 'ready';
+    const it = cur, fresh = it.status === 'todo'; it.meta = readMeta(); if (it.checked || it.failed) decide(it, img); if (fresh) it.status = 'ready';
     try { await Store.put(it); } catch (e) { if (fresh) it.status = 'todo'; return toast(e.message); }
     const past = mem.get('past', {});
     for (const f of ['brand', 'fruit', 'country', 'place']) if (it.meta[f]) past[f] = [it.meta[f], ...(past[f] || []).filter(v => v !== it.meta[f])].slice(0, 40);
@@ -516,10 +519,109 @@
     armed = 0; const it = cur; cur = null; await Store.remove(it.id).catch(() => { }); queue = queue.filter(q => q !== it); review(todo()[0]);
   };
 
+  // ---------- Have I got this one already? ----------
+  const looks = new WeakMap(); // full fingerprints, which are too big to be worth storing
+  function lookOf(it, pic) {
+    const as = JSON.stringify([it.rect, it.shape, it.edge, it.poly?.length]), old = looks.get(it); if (old?.as === as) return old.look;
+    const look = Print.take(pic, it); looks.set(it, { as, look }); it.print = look.text; it.shape2 = look.shape; return look;
+  }
+  function keepLabel() {
+    const copy = match && document.querySelector('[name=same]:checked')?.value === 'copy';
+    $('keep').textContent = copy ? `Keep as copy ${match.count + 1} of ${match.id}` : cur.status === 'todo' && todo().length > 1 ? 'Keep and go on' : 'Keep';
+  }
+  let match = null, lent = {}; // the design being suggested, and details borrowed from it
+  function showMatch(it, choice) { suggest(it, choice); keepLabel(); }
+  function suggest(it, choice) {
+    match = null; $('match').hidden = $('matchPick').hidden = true; if (!it.checked && !it.failed && !choice) return;
+    const list = Collection.rank(lookOf(it, img), { ...it, meta: readMeta() }); $('matchPick').hidden = !list.length; if (!list.length) return;
+    const own = it.want && list.find(g => g.key === it.want), top = choice ? { ...choice, score: 1 } : own || list[0]; if (!own && !choice && top.score < Collection.MAYBE) return;
+    match = top; const yes = choice || own || !it.want && top.score >= Collection.SURE;
+    $('matchText').textContent = choice || own ? `Marked as another copy of ${top.id}.` : yes ? `You already have this one. If you scanned the same sticker twice, tap Discard.` : 'Is this one you already have?';
+    $('matchId').textContent = `${top.id}, ${top.count === 1 ? '1 copy' : top.count + ' copies'} so far: ${top.label}`;
+    $('matchNew').src = Render.finished(img, it, { bar: false, max: 360 }).toDataURL('image/jpeg', .85); $('matchOld').removeAttribute('src'); Collection.thumb(top.list[0]).then(u => { if (match === top && u) $('matchOld').src = u; }).catch(() => { });
+    document.querySelectorAll('[name=same]').forEach(r => r.checked = (r.value === 'copy') === !!yes); $('match').hidden = false; borrow(yes);
+  }
+  // A copy can take any details the reader missed from the design it matches.
+  function borrow(on) {
+    for (const [k, v] of Object.entries(lent)) if (k === 'organic' ? F.organic.checked : F[k].value === v) { if (k === 'organic') F.organic.checked = false; else F[k].value = ''; } lent = {};
+    if (on && match) { for (const k of ['brand', 'fruit', 'variety', 'plu', 'country']) if (!F[k].value && match.meta[k] && !touched.has(k)) lent[k] = F[k].value = match.meta[k]; if (match.meta.organic && !F.organic.checked && !touched.has('organic')) lent.organic = F.organic.checked = true; } name();
+  }
+  document.querySelectorAll('[name=same]').forEach(r => r.onchange = () => { cur.want = r.value === 'copy' ? match.key : 'new'; borrow(r.value === 'copy'); keepLabel(); });
+  $('matchPick').onclick = () => { const it = cur; pick('Which design is it?', Collection.rank(lookOf(it, img), { ...it, meta: readMeta() }), g => { if (cur !== it) return; it.want = g.key; showMatch(it, g); }); };
+  // Files a sticker under its design. Without a clear match or an answer from the person, it starts a new one.
+  function decide(it, pic) {
+    lookOf(it, pic); const same = match && document.querySelector('[name=same]:checked')?.value === 'copy';
+    if (it.status !== 'sent') Collection.assign(it, same ? match : null);
+  }
+  // Stickers finished before designs existed, or matched before this phone knew the whole collection.
+  async function sortReady({ synced, every } = {}) {
+    for (const it of ready()) {
+      if (it === cur || it.status === 'sent' || it.key && (!synced || it.want || it.settled) || !it.checked && !it.failed && !every) continue;
+      const pic = await loadImg(it.photo), look = lookOf(it, pic), g = Collection.best(look, it, synced) || !it.key && Collection.best(look, it); if (g || !it.key) Collection.assign(it, g); it.settled = !!synced; await Store.put(it).catch(() => { });
+    }
+  }
+
+  // ---------- The collection ----------
+  const finds = (g, t) => { const all = Reader.plain([g.id, g.label, ...g.list.map(r => [r.name, r.meta?.place, r.meta?.tags, r.meta?.notes, ...(r.words || [])].join(' '))].join(' ')); return t.split(/\s+/).every(w => all.includes(Reader.plain(w))); };
+  function fillList(ul, gs, tap, none) {
+    ul.replaceChildren(...gs.map(g => {
+      const li = document.createElement('li'), b = document.createElement('button'), im = new Image(), s = document.createElement('span'), i = document.createElement('small'), n = document.createElement('b');
+      im.alt = ''; s.textContent = g.label; i.textContent = g.id || 'Not sorted yet'; s.append(i); n.textContent = `×${g.count}`; n.setAttribute('aria-label', many(g.count, 'sticker')); b.append(im, s, n); b.onclick = () => tap(g); li.append(b); im.job = g.list[0]; seen.observe(im); return li;
+    })); if (!gs.length) { const li = document.createElement('li'); li.textContent = none; ul.append(li); }
+  }
+  // Pictures load only once they scroll into view.
+  const seen = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; seen.unobserve(e.target); Collection.thumb(e.target.job).then(u => { if (u) e.target.src = u; }).catch(() => { }); }), { rootMargin: '300px' });
+
+  function drawCollection() {
+    const gs = Collection.groups(), t = $('colSearch').value.trim(), most = document.querySelector('[name=sort]:checked').value === 'most', ac = $('colAccount'); ac.replaceChildren();
+    $('colCount').textContent = gs.length ? `${tally(gs)}.` : 'Nothing here yet. Scan a sticker to start.'; $('colFind').hidden = $('colSort').hidden = gs.length < 2;
+    if (Drive.ready) {
+      ac.append(Drive.signedIn ? `Signed in to Google${Drive.name ? ` as ${Drive.name}` : ''}. ` : Drive.known ? 'This is the list this phone remembers. ' : 'Sign in to keep your collection in your own Google Drive. ');
+      const b = document.createElement('button'); b.className = 'link'; b.textContent = Drive.signedIn ? 'Update from Drive' : Drive.known ? 'Sign in to update it' : 'Sign in with Google'; b.onclick = () => Drive.signedIn ? refresh() : Drive.signIn('collection'); ac.append(b);
+    }
+    const stamp = g => Math.max(...g.list.map(r => r.at || r.order || 0));
+    fillList($('colList'), gs.filter(g => !t || finds(g, t)).sort((a, b) => (most ? b.count - a.count : 0) || stamp(b) - stamp(a) || b.design - a.design), showDesign, gs.length ? 'No match. Try another word.' : '');
+  }
+  $('colSearch').oninput = drawCollection; document.querySelectorAll('[name=sort]').forEach(r => r.onchange = drawCollection);
+  const redrawAt = () => { const at = document.body.dataset.at; if (at === 'home') drawHome(); else if (at === 'collection') drawCollection(); else if (at === 'save' && !working) drawSave(); };
+
+  async function refresh(quiet) {
+    try {
+      const sorted = await Collection.sync(t => { if (!cur) toast(t); }); await sortReady({ synced: true }); if (cur && !$('review').hidden) { if (!cur.want && $('match').hidden) showMatch(cur); } redrawAt();
+      if (sorted) await Drive.writeDesigns(sheetGroups()); if (!quiet) toast('Your collection is up to date.');
+    } catch (e) { redrawAt(); if (!quiet) toast(e.message); else console.error(e); }
+  }
+  const filedOnly = g => g.key && g.list.some(r => r.number && r.uid);
+  const sheetGroups = () => Collection.groups().filter(filedOnly).map(g => { const list = g.list.filter(r => r.uid); return { ...g, list, count: list.length }; });
+
+  let shown = null;
+  async function showDesign(g) {
+    shown = g; $('dId').textContent = `${g.id || 'Not sorted yet'}, ${g.count === 1 ? '1 copy' : g.count + ' copies'}`; $('dText').textContent = g.label; $('dPic').removeAttribute('src'); $('dJoin').hidden = !g.key || Collection.groups().filter(q => q.key).length < 2;
+    $('dCopies').replaceChildren(...g.list.map((r, i) => {
+      const li = document.createElement('li'), t = document.createElement(r.link ? 'a' : 'span'), b = document.createElement('button'); if (r.link) { t.href = r.link; t.target = '_blank'; t.rel = 'noopener'; }
+      t.textContent = [r.number ? `FS-${String(r.number).padStart(4, '0')}` : `Copy ${i + 1}, not in Drive yet`, r.meta?.date, r.meta?.place].filter(Boolean).join(', '); b.className = 'link'; b.textContent = 'Not the same'; b.hidden = g.count < 2 || !g.key; b.onclick = () => fix([r], null, 'Moved to its own design'); li.append(t, b); return li;
+    }));
+    if (!$('design').open) $('design').showModal(); $('design').scrollTop = 0;
+    const u = await Collection.thumb(g.list[0]).catch(() => ''); if (shown === g && u) $('dPic').src = u;
+  }
+  $('dClose').onclick = () => $('design').close();
+  $('dJoin').onclick = () => { const g = shown; pick(`Which design is the same as ${g.id}?`, Collection.groups().filter(q => q.key && q.key !== g.key), to => fix(g.list, to, 'Joined')); };
+  async function fix(list, to, said) {
+    if (working) return toast('Still saving. One moment.'); if (list.some(r => !r.photo) && !Drive.signedIn) return Drive.signIn('collection');
+    working = true; toast('Updating…', 60000);
+    try { const d = await Collection.move(list, to); $('design').close(); toast(`${said}: ${Collection.id(d.design)}.`); if (Drive.signedIn && list.some(r => r.uid)) await Drive.writeDesigns(sheetGroups()); } catch (e) { toast(e.message); }
+    working = false; drawCollection();
+  }
+  function pick(title, gs, then) {
+    const draw = () => { const t = $('pickSearch').value.trim(); fillList($('pickList'), gs.filter(g => !t || finds(g, t)), g => { $('picker').close(); then(g); }, 'No match. Try another word.'); };
+    $('pickTitle').textContent = title; $('pickSearch').value = ''; $('pickSearch').oninput = draw; $('picker').showModal(); draw(); $('picker').scrollTop = 0;
+  }
+  $('pickClose').onclick = () => $('picker').close();
+
   // ---------- 3. Saving ----------
   const describe = it => {
     const m = it.meta, mm = sizeOf(it);
-    return [['Brand', m.brand], ['Fruit', m.fruit], ['Variety', m.variety], ['PLU number', m.plu], ['Grown in', m.country], ['Organic', m.organic && 'yes'], ['Date found', m.date], ['Where found', m.place], ['Tags', m.tags], ['Notes', m.notes], ['Size', mm && `${mm[0]} x ${mm[1]} mm`], ['Scanned', it.scanned], ['Text on sticker', (it.words || []).join(' / ')]]
+    return [['Brand', m.brand], ['Fruit', m.fruit], ['Variety', m.variety], ['PLU number', m.plu], ['Grown in', m.country], ['Organic', m.organic && 'yes'], ['Date found', m.date], ['Where found', m.place], ['Tags', m.tags], ['Notes', m.notes], ['Size', mm && `${mm[0]} x ${mm[1]} mm`], ['Scanned', it.scanned], ['Design', Collection.id(it.design)], ['Text on sticker', (it.words || []).join(' / ')]]
       .filter(q => q[1]).map(q => q.join(': ')).join('\n');
   };
   const sizeOf = it => it.pxPerMm ? [it.rect.w, it.rect.h].map(v => +(v / it.pxPerMm).toFixed(1)) : null;
@@ -540,11 +642,11 @@
     $('toDrive').hidden = !Drive.ready || !items.length; $('toPhone').hidden = !items.length; $('toDrive').disabled = $('toPhone').disabled = working;
     const ac = $('account'); ac.replaceChildren();
     if (Drive.folderLink) { const l = document.createElement('a'); l.href = Drive.folderLink; l.target = '_blank'; l.rel = 'noopener'; l.textContent = 'Open the collection in Google Drive'; ac.append(l, document.createElement('br')); }
-    if (Drive.ready && Drive.known) { const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Use a different Google account'; b.onclick = () => { if (working) return; Drive.signOut(); Drive.signIn('save', true); }; ac.append(b); }
+    if (Drive.ready && Drive.known) { const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Use a different Google account'; b.onclick = async () => { if (working) return; await Collection.clear(); Drive.signOut(); Drive.signIn('save', true); }; ac.append(b); }
     for (const it of items) {
       const li = document.createElement('li'), p = document.createElement('button'), im = new Image(), d = document.createElement('div'), s = document.createElement('small'), e = document.createElement('button');
       p.className = 'pic'; p.setAttribute('aria-label', 'See the finished picture'); im.alt = ''; p.append(im); p.onclick = () => look(it);
-      d.textContent = fileName(it.meta).replace('FS-#### ', '').replace(/\.png$/, ''); s.textContent = it.note || (sizeOf(it) ? sizeOf(it).join(' × ') + ' mm' : ''); s.className = it.note ? (it.bad ? 'bad' : 'good') : ''; d.append(s);
+      d.textContent = fileName(it.meta).replace('FS-#### ', '').replace(/\.png$/, ''); s.textContent = it.note || [it.key && `${Collection.id(it.design)}, copy ${Collection.copyOf(it)}`, sizeOf(it) && sizeOf(it).join(' × ') + ' mm'].filter(Boolean).join(' · '); s.className = it.note ? (it.bad ? 'bad' : 'good') : ''; d.append(s);
       e.className = 'edit'; e.textContent = 'Edit'; e.hidden = it.status === 'sent'; e.onclick = () => { if (!working) review(it); };
       li.append(p, d, e); rows.push([it, im]); $('list').append(li); li.dataset.run = run;
     }
@@ -569,12 +671,18 @@
   async function saveAll() {
     if (working) return; if (toiling && ready().some(q => !q.checked && !q.failed)) return toast('Still reading the last few stickers. Try again in a moment.');
     if (!Drive.signedIn) return Drive.signIn('save');
-    working = true; let failed = 0;
+    working = true; let failed = 0; drawSave();
+    // Catch up with Drive first, so new stickers are matched against everything already saved.
+    try { await Collection.sync(t => toast(t, 60000)); await sortReady({ synced: true, every: true }); }
+    catch (e) { working = false; drawSave(); return toast(e instanceof Drive.SignIn ? 'Google needs you to sign in again. Tap Save to continue.' : e.message, 8000); }
     for (const it of ready()) {
       it.note = 'Saving…'; it.bad = false; drawSave();
       try {
         if (it.status !== 'sent') {
-          it.done = await Drive.savePicture(it.id, n => finish(it, n)); it.status = 'sent'; await Store.put(it).catch(() => { });
+          for (const q of Collection.settle(it)) await Store.put(q).catch(() => { });
+          const own = { key: it.key, design: it.design, print: it.print || '', shape: it.shape2 || 0 };
+          it.done = await Drive.savePicture(it.id, n => finish(it, n), Collection.props(own)); it.status = 'sent'; await Store.put(it).catch(() => { });
+          if (!it.done.old) await Collection.add({ ...own, id: it.done.id, uid: it.id, link: it.done.link, name: it.done.name, number: it.done.number, meta: { ...it.meta, scanned: it.scanned }, words: it.words || [], description: it.done.description, at: Date.now(), thumb: await Collection.thumb(it).catch(() => '') });
         }
         const m = it.meta, mm = sizeOf(it) || ['', ''];
         await Drive.addRow([`FS-${String(it.done.number).padStart(4, '0')}`, it.done.name, m.brand, m.fruit, m.variety, m.plu, m.country, m.organic ? 'Yes' : '', m.date, m.place, m.tags, m.notes, ...mm, it.scanned, it.done.link || '', (it.words || []).join(' / ')].map(v => v ?? ''));
@@ -585,6 +693,7 @@
         if (e.setup || failed > 1) break;
       }
     }
+    if (filed.length) try { await Drive.writeDesigns(sheetGroups()); } catch (e) { console.error(e); }
     working = false; drawSave(); toast(failed ? 'Some stickers weren’t saved. Tap Save to try again.' : 'Saved to Google Drive.');
   }
   $('toDrive').onclick = saveAll;
@@ -633,10 +742,12 @@
     const back = Drive.ready && Drive.finishSignIn();
     queue = await Store.all().catch(() => []);
     for (const q of queue) { q.note = ''; q.bad = false; q.failed = false; }
+    await Collection.open(ready);
     navigator.storage?.persist?.().catch(() => { });
     if (back?.error) { go(ready().length ? 'save' : 'home'); toast(back.error, 8000); }
     else if (back?.then === 'save') { go('save'); if (ready().length) saveAll(); }
-    else go('home');
+    else if (back?.then === 'collection') { go('collection'); refresh(); }
+    else { go('home'); if (Drive.ready && Drive.signedIn) refresh(true); else sortReady().then(redrawAt).catch(console.error); }
     if (window.STICKER_SAMPLE) { $('sample').hidden = false; $('sample').onclick = async () => { document.querySelector('[name=coin][value=penny]').checked = true; openPhoto(window.STICKER_SAMPLE); }; }
     else if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
   })();

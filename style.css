@@ -84,3 +84,13 @@ dialog img { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto 1
 #coinView { display: block; width: min(100%, 36dvh); aspect-ratio: 1; margin: 0 auto 8px; touch-action: none; border-radius: 12px; background: #efe9da; }
 #myLine { display: block; margin: -8px auto 8px; }
 h2:focus { outline: none; } #zoom { margin-bottom: 8px; }
+
+.big { width: 100%; margin-bottom: 16px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; } .pair figure { margin: 0; text-align: center; } .pair img { display: block; width: 100%; height: 130px; object-fit: contain; background: #fff; border: 1px solid var(--rule); border-radius: 10px; } .pair figcaption { margin-top: 4px; font-size: 15px; overflow-wrap: anywhere; }
+#matchPick { display: block; margin-bottom: 8px; } #matchPick[hidden] { display: none; }
+#colFind, #picker label { display: block; font-weight: 600; margin-bottom: 12px; }
+input[type=search] { display: block; width: 100%; min-height: 46px; margin-top: 4px; padding: 8px 12px; font: inherit; font-size: 16px; font-weight: 400; background: #fff; border: 1.5px solid #8d8069; border-radius: 10px; -webkit-appearance: none; appearance: none; }
+.designs { list-style: none; margin: 0 0 16px; padding: 0; } .designs button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 0; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: inherit; text-align: left; }
+.designs img { flex: none; width: 76px; height: 76px; object-fit: contain; border: 1px solid var(--rule); border-radius: 8px; background: #fff; } .designs span { flex: 1; overflow-wrap: anywhere; } .designs small { display: block; font-size: 14px; } .designs b { flex: none; font-variant-numeric: tabular-nums; }
+#picker, #design { max-height: 88dvh; overflow: auto; } #picker h2, #design h2 { margin: 0 0 10px; } #design .btn, #picker .btn { width: 100%; margin-top: 8px; } #design > img { max-height: 34vh; } #dText { white-space: pre-line; }
+#dCopies { list-style: none; margin: 0 0 8px; padding: 0; } #dCopies li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; border-top: 1px solid var(--rule); overflow-wrap: anywhere; } #dCopies .link { flex: none; }
