@@ -418,7 +418,7 @@
   async function keepDraft() { if (!cur) return; cur.meta = readMeta(); const c = cur; cur = null; await Store.put(c).catch(e => toast(e.message)); }
 
   const clean = s => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const fileName = (m, n) => clean(`FS-${n ? String(n).padStart(4, '0') : '####'} ` + ([m.brand, m.fruit, m.variety, m.organic && 'Organic', m.plu, m.country].filter(Boolean).join(' ') || 'Unlabelled')).slice(0, 140) + '.png';
+  const fileName = (m, n) => clean(`${n ? Collection.tag(n) : 'FS-####'} ` + ([m.brand, m.fruit, m.variety, m.organic && 'Organic', m.plu, m.country].filter(Boolean).join(' ') || 'Unlabelled')).slice(0, 140) + '.png';
   const name = () => { $('fname').textContent = fileName(readMeta()).replace('####', 'number'); };
   $('meta').addEventListener('input', e => { touched.add(e.target.name); if (e.target.name === 'plu') number(); name(); });
   $('meta').addEventListener('focusin', e => { if (FIELDS.includes(e.target.name) && e.target.name !== 'date') lastBox = e.target.name; }); $('meta').addEventListener('submit', e => { e.preventDefault(); $('keep').click(); });
@@ -562,7 +562,7 @@
   }
 
   // ---------- The collection ----------
-  const finds = (g, t) => { const all = Reader.plain([g.id, g.label, ...g.list.map(r => [r.name, r.meta?.place, r.meta?.tags, r.meta?.notes, ...(r.words || [])].join(' '))].join(' ')); return t.split(/\s+/).every(w => all.includes(Reader.plain(w))); };
+  const finds = (g, t) => { const all = Reader.plain([g.id, g.label, ...g.list.map(r => [r.name, r.number && Collection.tag(r.number), r.number && `FS-${String(r.number).padStart(4, '0')}`, r.meta?.place, r.meta?.tags, r.meta?.notes, ...(r.words || [])].join(' '))].join(' ')); return t.split(/\s+/).every(w => all.includes(Reader.plain(w))); };
   function fillList(ul, gs, tap, none) {
     ul.replaceChildren(...gs.map(g => {
       const li = document.createElement('li'), b = document.createElement('button'), im = new Image(), s = document.createElement('span'), i = document.createElement('small'), n = document.createElement('b');
@@ -588,18 +588,18 @@
   async function refresh(quiet) {
     try {
       const sorted = await Collection.sync(t => { if (!cur) toast(t); }); await sortReady({ synced: true }); if (cur && !$('review').hidden) { if (!cur.want && $('match').hidden) showMatch(cur); } redrawAt();
-      if (sorted) await Drive.writeDesigns(sheetGroups()); if (!quiet) toast('Your collection is up to date.');
+      if (sorted || !quiet || !Drive.charted) await Drive.writeDesigns(sheetGroups()); if (!quiet) toast('Your collection is up to date.');
     } catch (e) { redrawAt(); if (!quiet) toast(e.message); else console.error(e); }
   }
   const filedOnly = g => g.key && g.list.some(r => r.number && r.uid);
-  const sheetGroups = () => Collection.groups().filter(filedOnly).map(g => { const list = g.list.filter(r => r.uid); return { ...g, list, count: list.length }; });
+  const sheetGroups = () => Collection.groups().filter(filedOnly).map(g => { const list = g.list.filter(r => r.uid).map(r => ({ ...r, tag: Collection.tag(r.number, r.name) })); return { ...g, list, count: list.length }; });
 
   let shown = null;
   async function showDesign(g) {
     shown = g; $('dId').textContent = `${g.id || 'Not sorted yet'}, ${g.count === 1 ? '1 copy' : g.count + ' copies'}`; $('dText').textContent = g.label; $('dPic').removeAttribute('src'); $('dJoin').hidden = !g.key || Collection.groups().filter(q => q.key).length < 2;
     $('dCopies').replaceChildren(...g.list.map((r, i) => {
       const li = document.createElement('li'), t = document.createElement(r.link ? 'a' : 'span'), b = document.createElement('button'); if (r.link) { t.href = r.link; t.target = '_blank'; t.rel = 'noopener'; }
-      t.textContent = [r.number ? `FS-${String(r.number).padStart(4, '0')}` : `Copy ${i + 1}, not in Drive yet`, r.meta?.date, r.meta?.place].filter(Boolean).join(', '); b.className = 'link'; b.textContent = 'Not the same'; b.hidden = g.count < 2 || !g.key; b.onclick = () => fix([r], null, 'Moved to its own design'); li.append(t, b); return li;
+      t.textContent = [r.number ? Collection.tag(r.number, r.name) : `Copy ${i + 1}, not in Drive yet`, r.meta?.date, r.meta?.place].filter(Boolean).join(', '); b.className = 'link'; b.textContent = 'Not the same'; b.hidden = g.count < 2 || !g.key; b.onclick = () => fix([r], null, 'Moved to its own design'); li.append(t, b); return li;
     }));
     if (!$('design').open) $('design').showModal(); $('design').scrollTop = 0;
     const u = await Collection.thumb(g.list[0]).catch(() => ''); if (shown === g && u) $('dPic').src = u;
@@ -681,11 +681,11 @@
         if (it.status !== 'sent') {
           for (const q of Collection.settle(it)) await Store.put(q).catch(() => { });
           const own = { key: it.key, design: it.design, print: it.print || '', shape: it.shape2 || 0 };
-          it.done = await Drive.savePicture(it.id, n => finish(it, n), Collection.props(own)); it.status = 'sent'; await Store.put(it).catch(() => { });
+          it.done = await Drive.savePicture(it.id, Collection.nextSticker(), n => finish(it, n), Collection.props(own)); it.status = 'sent'; await Store.put(it).catch(() => { });
           if (!it.done.old) await Collection.add({ ...own, id: it.done.id, uid: it.id, link: it.done.link, name: it.done.name, number: it.done.number, meta: { ...it.meta, scanned: it.scanned }, words: it.words || [], description: it.done.description, at: Date.now(), thumb: await Collection.thumb(it).catch(() => '') });
         }
         const m = it.meta, mm = sizeOf(it) || ['', ''];
-        await Drive.addRow([`FS-${String(it.done.number).padStart(4, '0')}`, it.done.name, m.brand, m.fruit, m.variety, m.plu, m.country, m.organic ? 'Yes' : '', m.date, m.place, m.tags, m.notes, ...mm, it.scanned, it.done.link || '', (it.words || []).join(' / ')].map(v => v ?? ''));
+        await Drive.addRow([Collection.tag(it.done.number, it.done.name), it.done.name, m.brand, m.fruit, m.variety, m.plu, m.country, m.organic ? 'Yes' : '', m.date, m.place, m.tags, m.notes, ...mm, it.scanned, it.done.link || '', (it.words || []).join(' / ')].map(v => v ?? ''));
         filed.push(it.done); queue = queue.filter(q => q !== it); await Store.remove(it.id).catch(() => { });
       } catch (e) {
         if (e instanceof Drive.SignIn) { it.note = ''; working = false; drawSave(); return toast('Google needs you to sign in again. Tap Save to continue.'); }

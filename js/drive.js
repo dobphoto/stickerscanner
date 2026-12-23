@@ -56,29 +56,27 @@ const Drive = (() => {
   const find = (key, value, more = '') => call(`${API}?` + new URLSearchParams({
     q: `appProperties has { key='${key}' and value='${esc(value)}' } and trashed=false`, fields: 'files(id,name,webViewLink,appProperties)', spaces: 'drive', ...more })).then(r => r.files || []);
 
-  let place = null; // { folder, link, sheet, next }
+  let place = null; // { folder, link, sheet }
   async function prepare() {
     if (place) return place;
     let [folder] = await find('stickerRole', 'folder');
     if (!folder) folder = await post(`${API}?fields=id,webViewLink`, { name: cfg.folderName, mimeType: 'application/vnd.google-apps.folder', appProperties: { stickerRole: 'folder' }, description: 'Fruit stickers saved by the sticker scanner.' });
     let [sheet] = await find('stickerRole', 'index');
     if (!sheet) sheet = await post(`${API}?fields=id,webViewLink`, { name: 'Sticker index', mimeType: 'application/vnd.google-apps.spreadsheet', parents: [folder.id], appProperties: { stickerRole: 'index' } });
-    const [last] = await find('stickerRole', 'picture', { orderBy: 'name desc', pageSize: 1 });
     ls.set('gfolder', folder.webViewLink);
-    return place = { folder: folder.id, link: folder.webViewLink, sheet: sheet.id, next: 1 + (+last?.appProperties?.stickerNumber || 0) };
+    return place = { folder: folder.id, link: folder.webViewLink, sheet: sheet.id };
   }
 
   // Re-uses an earlier upload of the same sticker, so retrying never makes duplicates.
-  async function savePicture(uid, make, props = {}) {
+  async function savePicture(uid, number, make, props = {}) {
     const p = await prepare();
     const [old] = await find('stickerUid', uid);
     if (old) return { id: old.id, link: old.webViewLink, name: old.name, number: +old.appProperties.stickerNumber, old: true };
-    const number = p.next, f = await make(number);
+    const f = await make(number);
     const meta = { name: f.name, parents: [p.folder], description: f.description, contentHints: { indexableText: f.description }, appProperties: { stickerRole: 'picture', stickerUid: uid, stickerNumber: String(number), ...props } };
     const cut = 'sticker' + uid.replace(/\W/g, '');
     const body = new Blob([`--${cut}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${cut}\r\nContent-Type: image/png\r\n\r\n`, f.blob, `\r\n--${cut}--`]);
     const r = await call(`${UP}?uploadType=multipart&fields=id,name,webViewLink`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${cut}` }, body });
-    p.next++;
     return { id: r.id, link: r.webViewLink, name: r.name, number, description: f.description };
   }
 
@@ -93,7 +91,7 @@ const Drive = (() => {
   // Whose Drive this is. Notices when a different person has signed in.
   async function who() {
     const { user = {} } = await call('https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress,permissionId)'), old = ls.get('gwho'), now = { name: user.displayName || user.emailAddress || '', id: user.permissionId };
-    ls.set('gwho', now); const changed = !!old && old.id !== now.id; if (changed) place = null; return { ...now, changed };
+    ls.set('gwho', now); const changed = !!old && old.id !== now.id; if (changed) { place = null; ls.del('gstats'); } return { ...now, changed };
   }
   // Every sticker picture this app has saved.
   async function pictures() {
@@ -111,27 +109,33 @@ const Drive = (() => {
   const DESIGNS = ['Design', 'Copies', 'Brand', 'Fruit or vegetable', 'Variety', 'PLU number', 'Grown in', 'Organic', 'First found', 'Last found', 'Stickers', 'Picture'];
   const letter = n => (n > 25 ? letter(Math.floor(n / 26) - 1) : '') + String.fromCharCode(65 + n % 26);
   async function writeDesigns(groups) {
-    const { sheet } = await prepare(), base = `${SHEETS}/${sheet}`, rows = (await call(`${base}/values/A:ZZ`)).values || [];
+    const { sheet } = await prepare(), base = `${SHEETS}/${sheet}`; let col = null; const rows = (await call(`${base}/values/A:ZZ`)).values || [];
     if (rows.length) {
       const want = new Map(groups.flatMap(g => g.list.map((r, i) => [r.name, [g.id, i + 1]]))), head = rows[0]; let at = head.indexOf('Design');
       const data = []; if (at < 0) { at = Math.max(...rows.map(r => r.length)); data.push({ range: `${letter(at)}1:${letter(at + 1)}1`, values: [['Design', 'Copy']] }); } // after any columns the person added
       rows.forEach((r, i) => { const w = i && want.get(r[1]); if (w && (r[at] !== w[0] || +r[at + 1] !== w[1])) data.push({ range: `${letter(at)}${i + 1}:${letter(at + 1)}${i + 1}`, values: [w] }); });
       if (data.length) await post(`${base}/values:batchUpdate`, { valueInputOption: 'RAW', data });
+      col = { Design: at }; HEAD.forEach((h, i) => { col[h] = head.includes(h) ? head.indexOf(h) : i; });
     }
     const { sheets = [] } = await call(`${base}?fields=sheets.properties`);
     if (!sheets.some(s => s.properties.title === 'Designs')) await post(`${base}:batchUpdate`, { requests: [{ addSheet: { properties: { title: 'Designs', index: sheets.length, gridProperties: { rowCount: 2000, columnCount: 14, frozenRowCount: 1 } } } }] });
     const list = groups.slice().sort((a, b) => a.design - b.design).map(g => {
       const days = g.list.map(r => r.meta.date).filter(Boolean).sort(), m = g.meta;
-      return [g.id, g.count, m.brand, m.fruit, m.variety, m.plu, m.country, m.organic ? 'Yes' : '', days[0] || '', days[days.length - 1] || '', g.list.map(r => `FS-${String(r.number).padStart(4, '0')}`).join(', '), g.list[0].link || ''].map(v => v ?? '');
+      return [g.id, g.count, m.brand, m.fruit, m.variety, m.plu, m.country, m.organic ? 'Yes' : '', days[0] || '', days[days.length - 1] || '', g.list.map(r => r.tag).join(', '), g.list[0].link || ''].map(v => v ?? '');
     });
     await post(`${base}/values/Designs!A1?valueInputOption=RAW`, { values: [DESIGNS, ...list] }, 'PUT');
     await post(`${base}/values/Designs!A${list.length + 2}:L:clear`, {});
+    // The charts are added once, to old and new spreadsheets alike, and then left alone.
+    if (col && rows.length > 1) {
+      if (!sheets.some(s => s.properties.title === Stats.TITLE)) await post(`${base}:batchUpdate`, { requests: Stats.requests(sheets[0].properties.title, col) });
+      ls.set('gstats', true);
+    }
   }
 
   function signOut() {
-    const t = token(); place = null; ['gtoken', 'gfolder', 'gwas', 'gwho'].forEach(ls.del);
+    const t = token(); place = null; ['gtoken', 'gfolder', 'gwas', 'gwho', 'gstats'].forEach(ls.del);
     if (t) fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(t), { method: 'POST', mode: 'no-cors' }).catch(() => { });
   }
 
-  return { SignIn, signIn, finishSignIn, savePicture, addRow, writeDesigns, who, pictures, download, patch, signOut, prepare, get name() { return ls.get('gwho')?.name || ''; }, get ready() { return !!cfg.googleClientId; }, get signedIn() { return !!token(); }, get known() { return !!ls.get('gwas'); }, get folderLink() { return ls.get('gfolder'); } };
+  return { SignIn, signIn, finishSignIn, savePicture, addRow, writeDesigns, who, pictures, download, patch, signOut, prepare, get name() { return ls.get('gwho')?.name || ''; }, get charted() { return !!ls.get('gstats'); }, get ready() { return !!cfg.googleClientId; }, get signedIn() { return !!token(); }, get known() { return !!ls.get('gwas'); }, get folderLink() { return ls.get('gfolder'); } };
 })();
