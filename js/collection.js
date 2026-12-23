@@ -4,6 +4,8 @@
 const Collection = (() => {
   let saved = [], waiting = () => []; // waiting() gives the finished stickers that are still on the phone
   const id = n => (n ? `D-${String(n).padStart(4, '0')}` : '');
+  // Stickers are numbered with six digits. Pictures saved earlier have four, so go by the name a picture really has.
+  const tag = (n, name) => name?.match(/^FS-\d+/)?.[0] || `FS-${String(n).padStart(6, '0')}`;
   const newKey = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
   const LINES = { brand: 'Brand', fruit: 'Fruit', variety: 'Variety', plu: 'PLU number', country: 'Grown in', organic: 'Organic', date: 'Date found', place: 'Where found', text: 'Text on sticker', scanned: 'Scanned' };
 
@@ -70,6 +72,7 @@ const Collection = (() => {
     }
     return [...map.values()];
   }
+  const nextSticker = () => 1 + saved.reduce((m, r) => Math.max(m, r.number || 0), 0);
   const nextNumber = () => 1 + all().reduce((m, r) => Math.max(m, r.design || 0), 0);
   const copyOf = r => { const g = groups().find(g => g.key && g.key === r.key); return g ? g.list.findIndex(q => q === r || q.uid === r.id) + 1 : 0; };
   // Makes a sticker a copy of a design, or without one, the first of a new design.
@@ -117,5 +120,5 @@ const Collection = (() => {
     return to;
   }
 
-  return { SURE, MAYBE, open, add, clear, sync, groups, assign, settle, rank, best, copyOf, props, thumb, shrink, move, id, get saved() { return saved; } };
+  return { SURE, MAYBE, open, add, clear, sync, groups, assign, settle, rank, best, copyOf, props, thumb, shrink, move, id, tag, nextSticker, get saved() { return saved; } };
 })();
