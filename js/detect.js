@@ -320,18 +320,18 @@ const Detect = (() => {
   function findCoin(items, kind) {
     let best = -1, top = 0;
     items.forEach((o, i) => {
-      if (o.cut || !o.round) return;
+      if (o.cut || !(o.round || o.roundness < 1.2 && o.oval)) return;
       const [L, a, b] = o.lab, C = Math.hypot(a, b), hue = Math.atan2(b, a) * 180 / Math.PI;
-      const tone = kind === 'quarter' ? Math.max(0, 1 - C / 16) * (L < 88 ? 1 : .3)
+      const tone = kind === 'quarter' ? Math.max(0, 1 - C / 20) * (L < 88 ? 1 : .3)
         : (hue > 15 && hue < 75 && C > 8 && C < 48 && L < 72 ? 1 - Math.abs(C - 26) / 40 : 0);
-      const s = tone * (1 - (o.roundness - 1) * 5) * (o.q ? 1 - o.q.print : 1);
+      const s = tone * (1 - (o.roundness - 1) * 2.5) * (o.q ? 1 - o.q.print : 1);
       if (s > top) { top = s; best = i; }
     });
-    return top > .25 ? best : -1;
+    return top > .25 ? { at: best, score: top } : null;
   }
 
   function meanLab(d) { const [L, A, B] = toLab(d, d.length / 4), m = a => a.reduce((p, q) => p + q, 0) / a.length; return [m(L), m(A), m(B)]; }
 
-  return { run, meanLab, findCoin, measureCoin, rectAt, label, hull, polyArea, minRect, smooth, quarter, pca };
+  return { run, box, grow, shrink, meanLab, findCoin, measureCoin, rectAt, label, hull, polyArea, minRect, smooth, quarter, pca };
 })();
 if (typeof window !== 'undefined') window.Detect = Detect;

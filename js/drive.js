@@ -37,6 +37,7 @@ const Drive = (() => {
     try { r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + t, ...opt.headers } }); }
     catch { throw new Error('No connection to Google. Check the internet and try again.'); }
     if (r.status === 401) { ls.del('gtoken'); throw new SignIn('Please sign in again.'); }
+    if (r.ok && opt.blob) return r.blob();
     const body = await r.json().catch(() => ({}));
     if (r.ok) return body;
     const why = body.error?.errors?.[0]?.reason || body.error?.status || '';
@@ -44,6 +45,10 @@ const Drive = (() => {
       await new Promise(ok => setTimeout(ok, 1000 * 2 ** tries + Math.random() * 500)); return call(url, opt, tries + 1);
     }
     if (why === 'storageQuotaExceeded') throw new Error('This Google Drive is full.');
+    // Google's own wording for this is long and technical, and trying other stickers can't help.
+    if (why === 'accessNotConfigured' || body.error?.details?.some(d => d.reason === 'SERVICE_DISABLED')) {
+      const off = new Error(`${url.startsWith(SHEETS) ? 'Google Sheets' : 'Google Drive'} isn’t turned on for this app yet.`); off.setup = true; throw off;
+    }
     const e = new Error(body.error?.message || `Google returned an error (${r.status}).`); e.status = r.status; throw e;
   }
   const post = (url, data, method = 'POST') => call(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
@@ -64,17 +69,17 @@ const Drive = (() => {
   }
 
   // Re-uses an earlier upload of the same sticker, so retrying never makes duplicates.
-  async function savePicture(uid, make) {
+  async function savePicture(uid, make, props = {}) {
     const p = await prepare();
     const [old] = await find('stickerUid', uid);
-    if (old) return { id: old.id, link: old.webViewLink, name: old.name, number: +old.appProperties.stickerNumber };
+    if (old) return { id: old.id, link: old.webViewLink, name: old.name, number: +old.appProperties.stickerNumber, old: true };
     const number = p.next, f = await make(number);
-    const meta = { name: f.name, parents: [p.folder], description: f.description, contentHints: { indexableText: f.description }, appProperties: { stickerRole: 'picture', stickerUid: uid, stickerNumber: String(number) } };
+    const meta = { name: f.name, parents: [p.folder], description: f.description, contentHints: { indexableText: f.description }, appProperties: { stickerRole: 'picture', stickerUid: uid, stickerNumber: String(number), ...props } };
     const cut = 'sticker' + uid.replace(/\W/g, '');
     const body = new Blob([`--${cut}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${cut}\r\nContent-Type: image/png\r\n\r\n`, f.blob, `\r\n--${cut}--`]);
     const r = await call(`${UP}?uploadType=multipart&fields=id,name,webViewLink`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${cut}` }, body });
     p.next++;
-    return { id: r.id, link: r.webViewLink, name: r.name, number };
+    return { id: r.id, link: r.webViewLink, name: r.name, number, description: f.description };
   }
 
   async function addRow(row) {
@@ -85,10 +90,48 @@ const Drive = (() => {
     await post(`${base}A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: [row] });
   }
 
+  // Whose Drive this is. Notices when a different person has signed in.
+  async function who() {
+    const { user = {} } = await call('https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress,permissionId)'), old = ls.get('gwho'), now = { name: user.displayName || user.emailAddress || '', id: user.permissionId };
+    ls.set('gwho', now); const changed = !!old && old.id !== now.id; if (changed) place = null; return { ...now, changed };
+  }
+  // Every sticker picture this app has saved.
+  async function pictures() {
+    const out = []; let pageToken;
+    do {
+      const r = await call(`${API}?` + new URLSearchParams({ q: "appProperties has { key='stickerRole' and value='picture' } and trashed=false", fields: 'nextPageToken,files(id,name,description,createdTime,webViewLink,appProperties)', pageSize: 1000, spaces: 'drive', ...(pageToken && { pageToken }) }));
+      out.push(...r.files || []); pageToken = r.nextPageToken;
+    } while (pageToken);
+    return out;
+  }
+  const download = id => call(`${API}/${id}?alt=media`, { blob: true });
+  const patch = (id, data) => post(`${API}/${id}?fields=id`, data, 'PATCH');
+
+  // Brings the spreadsheet in line with the collection: the design and copy beside each sticker, and a "Designs" page with the counts.
+  const DESIGNS = ['Design', 'Copies', 'Brand', 'Fruit or vegetable', 'Variety', 'PLU number', 'Grown in', 'Organic', 'First found', 'Last found', 'Stickers', 'Picture'];
+  const letter = n => (n > 25 ? letter(Math.floor(n / 26) - 1) : '') + String.fromCharCode(65 + n % 26);
+  async function writeDesigns(groups) {
+    const { sheet } = await prepare(), base = `${SHEETS}/${sheet}`, rows = (await call(`${base}/values/A:ZZ`)).values || [];
+    if (rows.length) {
+      const want = new Map(groups.flatMap(g => g.list.map((r, i) => [r.name, [g.id, i + 1]]))), head = rows[0]; let at = head.indexOf('Design');
+      const data = []; if (at < 0) { at = Math.max(...rows.map(r => r.length)); data.push({ range: `${letter(at)}1:${letter(at + 1)}1`, values: [['Design', 'Copy']] }); } // after any columns the person added
+      rows.forEach((r, i) => { const w = i && want.get(r[1]); if (w && (r[at] !== w[0] || +r[at + 1] !== w[1])) data.push({ range: `${letter(at)}${i + 1}:${letter(at + 1)}${i + 1}`, values: [w] }); });
+      if (data.length) await post(`${base}/values:batchUpdate`, { valueInputOption: 'RAW', data });
+    }
+    const { sheets = [] } = await call(`${base}?fields=sheets.properties`);
+    if (!sheets.some(s => s.properties.title === 'Designs')) await post(`${base}:batchUpdate`, { requests: [{ addSheet: { properties: { title: 'Designs', index: sheets.length, gridProperties: { rowCount: 2000, columnCount: 14, frozenRowCount: 1 } } } }] });
+    const list = groups.slice().sort((a, b) => a.design - b.design).map(g => {
+      const days = g.list.map(r => r.meta.date).filter(Boolean).sort(), m = g.meta;
+      return [g.id, g.count, m.brand, m.fruit, m.variety, m.plu, m.country, m.organic ? 'Yes' : '', days[0] || '', days[days.length - 1] || '', g.list.map(r => `FS-${String(r.number).padStart(4, '0')}`).join(', '), g.list[0].link || ''].map(v => v ?? '');
+    });
+    await post(`${base}/values/Designs!A1?valueInputOption=RAW`, { values: [DESIGNS, ...list] }, 'PUT');
+    await post(`${base}/values/Designs!A${list.length + 2}:L:clear`, {});
+  }
+
   function signOut() {
-    const t = token(); place = null; ['gtoken', 'gfolder', 'gwas'].forEach(ls.del);
+    const t = token(); place = null; ['gtoken', 'gfolder', 'gwas', 'gwho'].forEach(ls.del);
     if (t) fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(t), { method: 'POST', mode: 'no-cors' }).catch(() => { });
   }
 
-  return { SignIn, signIn, finishSignIn, savePicture, addRow, signOut, prepare, get ready() { return !!cfg.googleClientId; }, get signedIn() { return !!token(); }, get known() { return !!ls.get('gwas'); }, get folderLink() { return ls.get('gfolder'); } };
+  return { SignIn, signIn, finishSignIn, savePicture, addRow, writeDesigns, who, pictures, download, patch, signOut, prepare, get name() { return ls.get('gwho')?.name || ''; }, get ready() { return !!cfg.googleClientId; }, get signedIn() { return !!token(); }, get known() { return !!ls.get('gwas'); }, get folderLink() { return ls.get('gfolder'); } };
 })();
