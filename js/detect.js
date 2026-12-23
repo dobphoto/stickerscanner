@@ -294,44 +294,6 @@ const Detect = (() => {
     return { ...best, x0: best.x0 + b.x0 - 2, x1: best.x1 + b.x0 - 2, y0: best.y0 + b.y0 - 2, y1: best.y1 + b.y0 - 2, edge: false, line: best.line.map(mv), pts: best.pts.map(mv) };
   }
 
-  // Measures a coin precisely: looks for its rim along many spokes and takes the middle answer.
-  function measureCoin(canvas, cx, cy, d) {
-    const S = 360, k = S / (d * 1.5), c = document.createElement('canvas'); c.width = c.height = S;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.imageSmoothingQuality = 'high'; g.translate(S / 2, S / 2); g.scale(k, k); g.translate(-cx, -cy); g.drawImage(canvas, 0, 0);
-    const px = g.getImageData(0, 0, S, S).data, R0 = d / 2 * k, N = 96;
-    const rays = [];
-    for (let i = 0; i < N; i++) {
-      const a = i / N * 2 * Math.PI, at = r => { const p = 4 * (Math.round(S / 2 + Math.sin(a) * r) * S + Math.round(S / 2 + Math.cos(a) * r)); return [px[p], px[p + 1], px[p + 2]]; };
-      let best = 0, top = 0;
-      for (let r = R0 * .88; r <= R0 * 1.14; r += .5) {
-        const i0 = at(r - 3), i1 = at(r - 1.5), o0 = at(r + 1.5), o1 = at(r + 3);
-        const s = [0, 1, 2].reduce((t, j) => t + Math.abs(i0[j] + i1[j] - o0[j] - o1[j]), 0);
-        if (s > top) { top = s; best = r; }
-      }
-      rays.push(best || R0);
-    }
-    // Opposite spokes added together cancel out a slightly wrong centre.
-    const dia = []; for (let i = 0; i < N / 2; i++) dia.push(rays[i] + rays[i + N / 2]);
-    return median(dia) / k;
-  }
-
-  // The likeliest coin: very round, and silver or copper coloured.
-  function findCoin(items, kind) {
-    let best = -1, top = 0;
-    items.forEach((o, i) => {
-      if (o.cut || !(o.round || o.roundness < 1.2 && o.oval)) return;
-      const [L, a, b] = o.lab, C = Math.hypot(a, b), hue = Math.atan2(b, a) * 180 / Math.PI;
-      const tone = kind === 'quarter' ? Math.max(0, 1 - C / 20) * (L < 88 ? 1 : .3)
-        : (hue > 15 && hue < 75 && C > 8 && C < 48 && L < 72 ? 1 - Math.abs(C - 26) / 40 : 0);
-      const s = tone * (1 - (o.roundness - 1) * 2.5) * (o.q ? 1 - o.q.print : 1);
-      if (s > top) { top = s; best = i; }
-    });
-    return top > .25 ? { at: best, score: top } : null;
-  }
-
-  function meanLab(d) { const [L, A, B] = toLab(d, d.length / 4), m = a => a.reduce((p, q) => p + q, 0) / a.length; return [m(L), m(A), m(B)]; }
-
-  return { run, box, grow, shrink, meanLab, findCoin, measureCoin, rectAt, label, hull, polyArea, minRect, smooth, quarter, pca };
+  return { run, box, grow, shrink, rectAt, label, hull, polyArea, minRect, smooth, quarter, pca };
 })();
 if (typeof window !== 'undefined') window.Detect = Detect;

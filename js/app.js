@@ -35,7 +35,12 @@
     $('waiting').hidden = !(a + b);
     $('waitText').textContent = [a && many(a, 'sticker') + ' to review', b && many(b, 'sticker') + ' ready to save'].filter(Boolean).join(', ') + '.';
     $('goReview').hidden = !a; $('goSave').hidden = !b;
-    const n = Collection.groups(), total = n.reduce((s, g) => s + g.count, 0); $('goCollection').hidden = !total && !Drive.ready; $('goCollection').textContent = total ? `My collection: ${tally(n)}` : 'My collection';
+    const n = Collection.groups(), total = n.reduce((s, g) => s + g.count, 0); $('goCollection').hidden = !total && !Drive.ready; $('goCollection').textContent = 'My collection';
+    if (total) { // the count, shown like an old visitor counter
+      const odo = document.createElement('span'), say = document.createElement('small'); odo.className = 'odo'; odo.setAttribute('aria-hidden', 'true');
+      for (const c of String(total).padStart(6, '0')) { const b = document.createElement('b'); b.textContent = c; odo.append(b); }
+      say.textContent = tally(n); $('goCollection').append(odo, say);
+    }
     const d = $('driveLine'); d.textContent = '';
     if (Drive.folderLink) { const l = document.createElement('a'); l.href = Drive.folderLink; l.target = '_blank'; l.rel = 'noopener'; l.textContent = 'Open the collection in Google Drive'; d.append(l); }
   }
@@ -95,8 +100,8 @@
     if (shot !== s) return;
     s.scanning = false; busy(''); $('more').disabled = s.dense >= 2 || !s.view; drawPhoto();
     if (s.coin || s.noCoin) return;
-    const c = seekCoin(s);
-    if (c) await measureCoin(s, c.o.poly || corners(c.o.rect), c.kind); else if (s.kind) { setMode('coin'); drawPhoto(); }
+    busy('Looking for a coin…'); await paint(); if (shot !== s) return; let coins = []; try { coins = seekCoins(s); } catch (e) { console.error(e); } busy(''); s.coins = coins;
+    if (coins.length) useCoin(s, coins[0]); else if (s.kind) { setMode('coin'); drawPhoto(); }
   }
 
   // Turns the model's shapes into stickers, keeping whatever the person has already changed.
@@ -116,51 +121,84 @@
   }
   const near = (a, b) => Math.hypot(a.rect.cx - b.rect.cx, a.rect.cy - b.rect.cy) < .35 * Math.min(a.rect.w, a.rect.h, b.rect.w, b.rect.h);
 
-  const inCoin = (s, o) => Math.hypot(o.rect.cx - s.coin.cx, o.rect.cy - s.coin.cy) < s.coin.d * .4;
-
   // ---------- The coin ----------
-  // Looks for a coin among everything the model outlined, including plain round shapes that aren't stickers.
-  function seekCoin(s) {
-    const all = [...s.items.filter(o => !o.hand), ...(s.all || []).filter(q => !q.edge && q.solid > .95 && q.stable > .9 && q.area > 80).map(q => q.item ||= Outline.item(s.view, q)).filter(Boolean)].filter(o => o.oval && o.roundness < 1.2 && !o.cut);
-    if (!all.length) return null;
-    const k = Math.min(1, 400 / Math.max(s.cv.width, s.cv.height)), c = document.createElement('canvas'); c.width = s.cv.width * k; c.height = s.cv.height * k; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(s.cv, 0, 0, c.width, c.height);
-    for (const o of all) if (!o.lab) { const r = Math.max(2, o.diameter * k * .3 | 0); o.lab = Detect.meanLab(g.getImageData(o.rect.cx * k - r | 0, o.rect.cy * k - r | 0, 2 * r, 2 * r).data); }
-    const found = ['quarter', 'penny'].map(kind => { const f = Detect.findCoin(all, kind); return f && { kind, score: f.score, o: all[f.at] }; }).filter(Boolean).sort((a, b) => b.score - a.score + (b.kind === s.kind) - (a.kind === s.kind))[0];
-    return found && (s.kind || found.score > .3 && (found.o.q?.print ?? 1) < .4) ? found : null;
+  const inCoin = (s, o) => Math.hypot(o.rect.cx - s.coin.cx, o.rect.cy - s.coin.cy) < Coin.mean(s.coin) * .4;
+  // Lists what could be a coin, best guess first. Round marks printed on a sticker are ruled out using the outlines already found.
+  function seekCoins(s) {
+    const round = [...s.items.filter(o => !o.hand), ...(s.all || []).filter(q => !q.edge && q.solid > .95 && q.stable > .9 && q.area > 80).map(q => q.item ||= Outline.item(s.view, q)).filter(Boolean)].filter(o => o.oval && o.roundness < 1.25);
+    const shapes = s.items.map(o => ({ p: o.poly || corners(o.rect), o })), wide = shapes.map(q => Math.min(q.o.rect.w, q.o.rect.h)).sort((a, b) => a - b), usual = wide[wide.length >> 1];
+    const judge = e => {
+      const area = Math.PI * e.a * e.b, d = Coin.mean(e), inside = shapes.some(q => Detect.polyArea(q.p) > area * 1.35 && within(q.p, e.cx, e.cy)); // both kinds of coin are about as big as a sticker
+      return (inside ? .2 : 1) * (usual ? Math.min(1, Math.max(.1, d / usual / .55 - .4)) * Math.min(1, 4 * usual / d) : 1);
+    };
+    return Coin.find(s.cv, { kind: s.kind, judge, more: round.map(o => ({ x: o.rect.cx, y: o.rect.cy, r: o.diameter / 2 })) }).filter(c => c.score > (s.kind ? .12 : .2));
   }
-  // Measures the coin close up. `loop` is a rough outline of it.
-  async function measureCoin(s, loop, kind, hand) {
-    const xs = loop.map(p => p[0]), ys = loop.map(p => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
-    const o = await withModel('Measuring the coin…', () => Outline.fit(s.cv, loop, 'coin', { least: .75, loose: hand })); if (shot !== s) return;
-    s.coin = o && o.roundness < 1.3 ? { cx: o.rect.cx, cy: o.rect.cy, d: o.diameter, tilt: o.roundness, sure: true } : { cx: x0 + w / 2, cy: y0 + h / 2, d: (w + h) / 2 * (hand ? .92 : 1), tilt: 1 };
-    Object.assign(s.coin, { kind, hand, ok: false }); s.coin.d0 = s.coin.d; drawPhoto(); showCoin();
+  function useCoin(s, c, more) {
+    s.coin = { ...c, ok: false, a0: c.a, b0: c.b, ...more }; s.coin.kind = s.kind || c.kind || ''; setMode(''); drawPhoto(); showCoin();
+  }
+  // The person tapped the coin or drew a circle round it.
+  async function pointCoin(s, at) {
+    busy('Measuring the coin…'); await paint(); let c = null; try { c = Coin.near(s.cv, at, s.kind); } catch (e) { console.error(e); } if (shot !== s) return; if (!s.scanning) busy('');
+    if (!c && !at.r) { toast('I couldn’t find a coin there. Draw a circle around it instead.'); return drawPhoto(); }
+    s.coins = []; useCoin(s, c?.sure ? c : { cx: at.x, cy: at.y, a: at.r || c.a, b: at.r || c.b, angle: 0, sure: 0, kind: c?.kind });
   }
   function showCoin() {
     const { coin } = shot; if (!coin) return;
-    $('coinNote').textContent = coin.sure ? 'The blue ring should sit right on the coin’s edge. Drag it or change its size if it doesn’t.' : 'I couldn’t find the coin’s edge exactly. Drag the blue ring and change its size until it fits.';
-    $('coinSize').value = (coin.d / coin.d0 - 1) * 100;
+    $('coinNote').textContent = coin.sure > .5 ? 'The bright line should sit right on the coin’s edge, all the way round.' : 'I’m not sure about this edge. Drag the dots until the bright line sits on it.';
+    $('coinSize').value = 0; coin.a0 = coin.a; coin.b0 = coin.b; coin.view = null;
     document.querySelectorAll('[name=coinIs]').forEach(r => r.checked = r.value === coin.kind);
-    if (!$('coin').open) $('coin').showModal(); drawCoin(); syncCoin();
+    $('coinNext').textContent = shot.coins?.length > 1 ? 'That’s not the coin, show another' : 'That’s not the coin';
+    if (!$('coin').open) $('coin').showModal(); $('coin').scrollTop = 0; drawCoin(); syncCoin();
   }
-  const syncCoin = () => { const { coin } = shot; $('coinYes').disabled = !coin.kind; $('coinYes').textContent = coin.kind ? `Yes, use this ${coin.kind}` : 'Choose penny or quarter first'; };
-  // The close-up stays put while the ring is moved over it.
+  function syncCoin() {
+    const { coin } = shot, t = Coin.tilt(coin); $('coinYes').disabled = !coin.kind; $('coinYes').textContent = coin.kind ? `Yes, use this ${coin.kind}` : 'Choose penny or quarter first';
+    $('coinScale').textContent = (coin.kind ? `A ${coin.kind} is ${Render.COIN[coin.kind]} mm across, so the bar on it is 10 mm. Your stickers get the same scale.` : '') + (t > 1.06 ? ' The coin looks oval, so the phone was tilted. For exact sizes, take the photo again from straight above.' : '');
+  }
+  const HOLD = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // the four dots, at the ends of the oval's two axes
+  const rim = (c, u, v) => { const co = Math.cos(c.angle), s = Math.sin(c.angle), x = u * c.a, y = v * c.b; return [c.cx + x * co - y * s, c.cy + x * s + y * co]; };
+  // The close-up stays put while the line is moved over it. Everything outside the line is dimmed, so its path is easy to see.
   function drawCoin() {
     const { coin, cv } = shot, c = $('coinView'), dpr = Math.min(3, devicePixelRatio || 1), S = c.width = c.height = Math.round((c.clientWidth || 300) * dpr);
-    coin.view ||= { x: coin.cx, y: coin.cy, side: coin.d0 * 1.45 }; const { x, y, side } = coin.view, z = S / side, g = c.getContext('2d');
+    coin.view ||= { x: coin.cx, y: coin.cy, side: Math.max(coin.a, coin.b) * 2.5 }; const { x, y, side } = coin.view, z = S / side, g = c.getContext('2d'), to = p => [S / 2 + (p[0] - x) * z, S / 2 + (p[1] - y) * z];
+    const ring = (g, at, z) => { g.beginPath(); g.ellipse(...at([coin.cx, coin.cy]), coin.a * z, coin.b * z, coin.angle, 0, TAU); };
+    const line = (g, w) => { g.lineWidth = w * 2.4; g.strokeStyle = '#000000a0'; g.stroke(); g.lineWidth = w; g.strokeStyle = '#19e3ff'; g.stroke(); };
     g.fillStyle = '#efe9da'; g.fillRect(0, 0, S, S); g.imageSmoothingQuality = 'high'; g.setTransform(z, 0, 0, z, S / 2 - x * z, S / 2 - y * z); g.drawImage(cv, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0);
-    g.beginPath(); g.arc(S / 2 + (coin.cx - x) * z, S / 2 + (coin.cy - y) * z, coin.d * z / 2, 0, TAU); g.lineWidth = 4 * dpr; g.strokeStyle = '#ffffffb0'; g.stroke(); g.lineWidth = 2 * dpr; g.strokeStyle = '#1550c4'; g.stroke();
+    ring(g, to, z); g.rect(0, 0, S, S); g.fillStyle = '#0000008c'; g.fill('evenodd'); ring(g, to, z); line(g, 1.5 * dpr);
+    if (coin.kind) { // what 10 mm comes to with this edge
+      const len = 10 * Coin.mean(coin) / Render.COIN[coin.kind] * z, [mx, my] = to([coin.cx, coin.cy]), t = 2 * dpr; g.font = `700 ${13 * dpr}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'bottom'; g.lineJoin = 'round';
+      for (const [grow, ink] of [[1.5 * dpr, '#000'], [0, '#fff']]) { g.fillStyle = ink; for (const [a, b, w, h] of [[mx - len / 2, my - t / 2, len, t], [mx - len / 2, my - 4 * t / 2, t, 4 * t], [mx + len / 2 - t, my - 4 * t / 2, t, 4 * t]]) g.fillRect(a - grow, b - grow, w + 2 * grow, h + 2 * grow); if (grow) { g.strokeStyle = '#000'; g.lineWidth = 4 * dpr; g.strokeText('10 mm', mx, my - 6 * dpr); } else g.fillText('10 mm', mx, my - 6 * dpr); }
+    }
+    for (const h of HOLD) { const [a, b] = to(rim(coin, ...h)); g.beginPath(); g.arc(a, b, 8 * dpr, 0, TAU); g.fillStyle = '#d8301f'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr; g.stroke(); }
+    // Four spots on the edge, much closer still: top, right, bottom, left.
+    const q = $('coinEdges'), W = q.width = Math.round((q.clientWidth || 300) * dpr), gap = 6 * dpr, T = (W - 3 * gap) / 4; q.height = Math.round(T); const e = q.getContext('2d'); e.imageSmoothingQuality = 'high'; const near = T / (Math.max(coin.a, coin.b) * .34);
+    [-90, 0, 90, 180].forEach((d, i) => {
+      const t = Math.atan2(coin.a * Math.sin(d * deg - coin.angle), coin.b * Math.cos(d * deg - coin.angle)), [px, py] = rim(coin, Math.cos(t), Math.sin(t)), left = i * (T + gap), at = p => [left + T / 2 + (p[0] - px) * near, T / 2 + (p[1] - py) * near];
+      e.save(); e.beginPath(); e.roundRect(left, 0, T, T, 8 * dpr); e.clip(); e.fillStyle = '#efe9da'; e.fillRect(left, 0, T, T); e.setTransform(near, 0, 0, near, left + T / 2 - px * near, T / 2 - py * near); e.drawImage(cv, 0, 0); e.setTransform(1, 0, 0, 1, 0, 0); ring(e, at, near); line(e, 1.2 * dpr); e.restore();
+    });
   }
   {
     const c = $('coinView'); let d = null;
-    c.onpointerdown = e => { d = { x: e.clientX, y: e.clientY, cx: shot.coin.cx, cy: shot.coin.cy }; c.setPointerCapture(e.pointerId); };
-    c.onpointermove = e => { if (!d) return; const k = shot.coin.view.side / c.clientWidth; shot.coin.cx = d.cx + (e.clientX - d.x) * k; shot.coin.cy = d.cy + (e.clientY - d.y) * k; drawCoin(); };
+    const at = e => { const b = c.getBoundingClientRect(), v = shot.coin.view, k = v.side / b.width; return [v.x + (e.clientX - b.left - b.width / 2) * k, v.y + (e.clientY - b.top - b.height / 2) * k, k]; };
+    c.onpointerdown = e => {
+      const [x, y, k] = at(e), coin = shot.coin; let hold = null, near = 28 * k; for (const h of HOLD) { const p = rim(coin, ...h), l = Math.hypot(p[0] - x, p[1] - y); if (l < near) { near = l; hold = h; } }
+      d = { x, y, hold, was: { ...coin } }; c.setPointerCapture(e.pointerId);
+    };
+    c.onpointermove = e => {
+      if (!d) return; const [x, y] = at(e), dx = x - d.x, dy = y - d.y, coin = shot.coin, w = d.was, co = Math.cos(w.angle), s = Math.sin(w.angle);
+      if (!d.hold) { coin.cx = w.cx + dx; coin.cy = w.cy + dy; }
+      else { // that side follows the finger and the opposite side stays put
+        const [i, j] = d.hold, u = i * (dx * co + dy * s) + j * (-dx * s + dy * co), least = coin.view.side * .06; if (i) coin.a = Math.max(least, w.a + u / 2); else coin.b = Math.max(least, w.b + u / 2);
+        const m = i ? i * (coin.a - w.a) : j * (coin.b - w.b); coin.cx = w.cx + (i ? m * co : -m * s); coin.cy = w.cy + (i ? m * s : m * co);
+      }
+      coin.a0 = coin.a; coin.b0 = coin.b; $('coinSize').value = 0; drawCoin(); syncCoin();
+    };
     c.onpointerup = c.onpointercancel = () => { d = null; };
-    $('coinSize').oninput = e => { shot.coin.d = shot.coin.d0 * (1 + e.target.value / 100); drawCoin(); };
-    document.querySelectorAll('[name=coinIs]').forEach(r => r.onchange = () => { shot.coin.kind = r.value; syncCoin(); });
+    $('coinSize').oninput = e => { const { coin } = shot, k = 1 + e.target.value / 100; coin.a = coin.a0 * k; coin.b = coin.b0 * k; drawCoin(); };
+    document.querySelectorAll('[name=coinIs]').forEach(r => r.onchange = () => { shot.coin.kind = r.value; drawCoin(); syncCoin(); });
     $('coinYes').onclick = () => { const s = shot; s.coin.ok = true; s.kind = s.coin.kind; s.items = s.items.filter(o => !inCoin(s, o)); $('coin').close(); };
-    $('coinCircle').onclick = () => { shot.coin = null; $('coin').close(); setMode('coin'); drawPhoto(); };
+    $('coinNext').onclick = () => { const s = shot; s.coins?.shift(); if (s.coins?.length) return useCoin(s, s.coins[0]); s.coin = null; $('coin').close(); setMode('coin'); drawPhoto(); };
     $('coinNo').onclick = () => { shot.coin = null; shot.kind = ''; shot.noCoin = true; $('coin').close(); };
-    $('coin').onclose = () => { if (shot?.cv && !$('check').hidden) drawPhoto(); };
+    $('coin').onclose = () => { if (shot?.cv && !$('check').hidden) { setMode(shot.mode); drawPhoto(); } };
   }
 
   function drawPhoto(drag) {
@@ -178,7 +216,7 @@
       const tw = Math.max(24 * dpr, g.measureText(t).width + 14 * dpr), tx = Math.min(c.width - tw / 2, Math.max(tw / 2, x));
       g.fillStyle = g.strokeStyle; g.beginPath(); g.roundRect(tx - tw / 2, y - 12 * dpr, tw, 24 * dpr, 12 * dpr); g.fill(); g.fillStyle = '#fff'; g.fillText(t, tx, y);
     }
-    if (coin?.ok) { g.lineWidth = line; g.strokeStyle = '#1550c4'; g.beginPath(); g.arc(coin.cx * z, coin.cy * z, coin.d * z / 2, 0, TAU); g.stroke(); }
+    if (coin?.ok) { g.lineWidth = line; g.strokeStyle = '#1550c4'; g.beginPath(); g.ellipse(coin.cx * z, coin.cy * z, coin.a * z, coin.b * z, coin.angle, 0, TAU); g.stroke(); }
     if (drag) {
       g.lineWidth = line; g.strokeStyle = '#1550c4'; g.setLineDash(drag.path ? [] : [line * 2, line]); g.beginPath();
       const w = drag.x1 - drag.x0, h = drag.y1 - drag.y0;
@@ -190,10 +228,10 @@
     $('accept').textContent = shot.scanning ? 'Still looking…' : n ? `Review ${many(n, 'sticker')}` : 'Nothing to review'; $('accept').disabled = !n || shot.scanning;
     $('checkHint').textContent = shot.mode === 'box' ? 'Drag a box around one whole sticker. I’ll find its edges.'
       : shot.mode === 'pen' ? 'Draw a rough loop around the sticker. I’ll find its true edge.'
-      : shot.mode === 'coin' ? (shot.kind ? 'I couldn’t see a coin. Draw a circle around it and I’ll measure it. No coin? Tap Cancel coin.' : 'Draw a circle around the coin and I’ll measure it.')
+      : shot.mode === 'coin' ? (shot.kind ? 'I couldn’t see a coin. Tap it, or draw a circle around it. No coin? Tap Cancel coin.' : 'Tap the coin, or draw a circle around it.')
         : shot.scanning ? 'This takes a few seconds.' : !items.length ? 'Tap a sticker in the photo, or draw a box around it.'
           : [cut && `${cut === 1 ? 'One is' : cut + ' are'} cut off by the edge of the photo and will be left out.`,
-            !coin?.ok ? '' : coin.tilt > 1.06 ? 'The coin looks oval, so the phone was tilted. Sizes will be rough.' : 'Sizes come from the coin with the blue ring.',
+            !coin?.ok ? '' : Coin.tilt(coin) > 1.06 ? 'The coin looks oval, so the phone was tilted. Sizes will be rough.' : 'Sizes come from the coin with the blue ring.',
             'Tap one to skip it. Tap a missed one to add it. If an outline is wrong, box or draw around that sticker.'].filter(Boolean).join(' ');
   }
   const corners = r => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => { const u = i * r.w / 2, v = j * r.h / 2, c = Math.cos(r.angle), s = Math.sin(r.angle); return [r.cx + u * c - v * s, r.cy + u * s + v * c]; });
@@ -221,8 +259,8 @@
       if (!d) return; const q = d; d = null;
       const w = Math.abs(q.x1 - q.x0), h = Math.abs(q.y1 - q.y0);
       if (q.path) {
-        const m = shot.mode, o = drawn(q.path, shot.cv.width * .015); shot.dragged = Date.now(); if (!o) return drawPhoto();
-        setMode(''); drawPhoto(); if (m === 'coin') measureCoin(shot, o.poly, shot.kind, true); else drawnAround(o); return;
+        const m = shot.mode, o = drawn(q.path, shot.cv.width * .015); shot.dragged = Date.now(); const far = Math.max(...q.path.map(p => Math.hypot(p[0] - q.x0, p[1] - q.y0))); if (m === 'coin' && far < shot.cv.width * .02) return void pointCoin(shot, { x: q.x0, y: q.y0 }); if (!o) return drawPhoto();
+        setMode(''); drawPhoto(); if (m === 'coin') { const b = Detect.rectAt(o.poly, 0); pointCoin(shot, { x: b.cx, y: b.cy, r: (b.w + b.h) / 4 }); } else drawnAround(o); return;
       }
       if (Math.max(w, h) > shot.cv.width * .015) {
         if (Math.min(w, h) > 10) addByHand(Math.min(q.x0, q.x1), Math.min(q.y0, q.y1), w, h);
@@ -284,7 +322,7 @@
   $('accept').onclick = async () => {
     const s = shot; if (s.coin && !s.coin.ok) return showCoin();
     const pick = s.items.filter(o => o.on && !o.cut); $('accept').disabled = true;
-    const px = s.coin && s.kind ? s.coin.d / Render.COIN[s.kind] : 0, base = Date.now();
+    const px = s.coin && s.kind ? Coin.mean(s.coin) / Render.COIN[s.kind] : 0, base = Date.now();
     try {
       for (const [n, o] of pick.entries()) {
         // Keep a wide margin around each sticker, so there's room to redraw it if only part of it was found.
@@ -636,6 +674,7 @@
   let drawRun = 0;
   async function drawSave() {
     const run = ++drawRun, items = ready(), rows = [];
+    $('hooray').hidden = items.length > 0 || !filed.length;
     $('saveTitle').textContent = items.length ? `${items.length} ready to save` : filed.length ? 'All saved' : 'Nothing to save';
     $('barRow').hidden = !items.some(i => i.pxPerMm);
     $('saveHint').textContent = !items.length ? '' : Drive.ready ? (Drive.signedIn ? '' : 'Google will ask you to sign in first. Your stickers stay safe on this phone.') : 'Google Drive isn’t set up yet. Tap a picture to see the finished version.';
