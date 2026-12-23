@@ -35,7 +35,12 @@
     $('waiting').hidden = !(a + b);
     $('waitText').textContent = [a && many(a, 'sticker') + ' to review', b && many(b, 'sticker') + ' ready to save'].filter(Boolean).join(', ') + '.';
     $('goReview').hidden = !a; $('goSave').hidden = !b;
-    const n = Collection.groups(), total = n.reduce((s, g) => s + g.count, 0); $('goCollection').hidden = !total && !Drive.ready; $('goCollection').textContent = total ? `My collection: ${tally(n)}` : 'My collection';
+    const n = Collection.groups(), total = n.reduce((s, g) => s + g.count, 0); $('goCollection').hidden = !total && !Drive.ready; $('goCollection').textContent = 'My collection';
+    if (total) { // the count, shown like an old visitor counter
+      const odo = document.createElement('span'), say = document.createElement('small'); odo.className = 'odo'; odo.setAttribute('aria-hidden', 'true');
+      for (const c of String(total).padStart(6, '0')) { const b = document.createElement('b'); b.textContent = c; odo.append(b); }
+      say.textContent = tally(n); $('goCollection').append(odo, say);
+    }
     const d = $('driveLine'); d.textContent = '';
     if (Drive.folderLink) { const l = document.createElement('a'); l.href = Drive.folderLink; l.target = '_blank'; l.rel = 'noopener'; l.textContent = 'Open the collection in Google Drive'; d.append(l); }
   }
@@ -669,6 +674,7 @@
   let drawRun = 0;
   async function drawSave() {
     const run = ++drawRun, items = ready(), rows = [];
+    $('hooray').hidden = items.length > 0 || !filed.length;
     $('saveTitle').textContent = items.length ? `${items.length} ready to save` : filed.length ? 'All saved' : 'Nothing to save';
     $('barRow').hidden = !items.some(i => i.pxPerMm);
     $('saveHint').textContent = !items.length ? '' : Drive.ready ? (Drive.signedIn ? '' : 'Google will ask you to sign in first. Your stickers stay safe on this phone.') : 'Google Drive isn’t set up yet. Tap a picture to see the finished version.';

@@ -18,7 +18,15 @@
 <p id="toast" role="status" aria-live="polite"></p>
 
 <main id="home" class="screen">
-  <h1>Sticker Scanner</h1>
+  <h1><svg class="wordart" viewBox="0 0 360 172" role="img" aria-label="Sticker Scanner">
+    <defs>
+      <linearGradient id="waFill" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="340" y2="0"><stop offset="0" stop-color="#ff2d55"/><stop offset=".22" stop-color="#ff8a00"/><stop offset=".42" stop-color="#ffe600"/><stop offset=".6" stop-color="#2fd04a"/><stop offset=".8" stop-color="#18a8ff"/><stop offset="1" stop-color="#a34bff"/></linearGradient>
+      <path id="waTop" d="M14 92Q180 34 346 92"/><path id="waLow" d="M8 148Q94 176 180 154T352 148"/>
+      <g id="wa" text-anchor="middle"><text font-size="76"><textPath href="#waTop" startOffset="50%">Sticker</textPath></text><text font-size="74"><textPath href="#waLow" startOffset="50%">Scanner</textPath></text></g>
+    </defs>
+    <g class="deep"><use href="#wa" x="8" y="8"/><use href="#wa" x="7" y="7"/><use href="#wa" x="6" y="6"/><use href="#wa" x="5" y="5"/><use href="#wa" x="4" y="4"/><use href="#wa" x="3" y="3"/><use href="#wa" x="2" y="2"/><use href="#wa" x="1" y="1"/></g><use href="#wa" class="rim"/><use href="#wa" class="fill"/>
+  </svg></h1>
+  <p class="ticker" aria-hidden="true"><span>★ Welcome, sticker fan! ★ Scan one! ★ Scan them all! ★ Bananas are 4011 ★ A 9 in front means organic&nbsp;</span><span>★ Welcome, sticker fan! ★ Scan one! ★ Scan them all! ★ Bananas are 4011 ★ A 9 in front means organic&nbsp;</span></p>
   <label class="shutter" for="cam"><span>Take a photo</span><small>one sticker or a whole sheet</small></label>
   <input id="cam" type="file" accept="image/*" capture="environment" class="hide">
   <div class="row">
@@ -42,6 +50,7 @@
     <li>Lay the coin on the same sheet, near the middle.</li>
   </ul>
   <p id="driveLine"></p>
+  <button class="dancers" aria-label="Dancing fruit stickers. Tap to stop or start the dance."></button>
 </main>
 
 <main id="check" class="screen" hidden>
@@ -114,6 +123,7 @@
   <p id="saveHint"></p>
   <label class="tick" id="barRow"><input id="bar" type="checkbox" checked><span>Add a 10 mm scale bar to stickers measured with a coin</span></label>
   <ul id="list"></ul>
+  <button class="dancers" id="hooray" aria-label="Dancing fruit stickers. Tap to stop or start the dance." hidden></button>
   <p id="account"></p>
   <footer>
     <button id="toDrive" class="btn main">Save to Google Drive</button>
@@ -166,6 +176,7 @@
 <script src="js/stats.js"></script>
 <script src="js/drive.js"></script>
 <script src="js/collection.js"></script>
+<script src="js/party.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
